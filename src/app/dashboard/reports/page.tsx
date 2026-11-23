@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { EVALUATION_CATEGORIES } from "@/lib/categories";
 import { getGradeInfo } from "@/lib/scoring";
-import { useAuditData } from "@/components/dashboard/evaluation-data-provider";
+import { useAuditData, useEvaluationData } from "@/components/dashboard/evaluation-data-provider";
 import { EvidenceDetails } from "@/components/dashboard/evidence-details";
+import { FixSnippet } from "@/components/dashboard/fix-snippet";
+import { AuditExportActions } from "@/components/dashboard/audit-export-actions";
 import { ScoreGauge } from "@/components/dashboard/score-gauge";
 import { GradeChip } from "@/components/dashboard/grade-chip";
 import { SeverityBadge } from "@/components/dashboard/severity-badge";
@@ -35,6 +37,7 @@ function useBenchmarkReport() {
 
 export default function ReportsPage() {
   const data = useAuditData();
+  const { auditId } = useEvaluationData();
   const benchmark = useBenchmarkReport();
   const grade = data.overallScore === null ? null : getGradeInfo(data.overallScore);
   const allIssues = data.getAllIssues();
@@ -60,6 +63,7 @@ export default function ReportsPage() {
           A complete, printable-style summary of this evaluation — category breakdown, every detected issue, and every recommendation.
         </p>
       </div>
+      {auditId && <AuditExportActions auditId={auditId} />}
 
       {/* Summary */}
       <section className="rounded-lg border border-foreground/12 bg-popover p-6 sm:p-8">
@@ -246,6 +250,7 @@ export default function ReportsPage() {
                 <p className="mt-1.5 text-sm font-medium text-foreground/90">{rec.title}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{rec.how}</p>
                 <EvidenceDetails checkId={rec.checkId} affectedUrls={rec.affectedUrls} evidence={rec.evidenceDetail} />
+                <FixSnippet fix={rec.fix} />
               </div>
             ))
           )}

@@ -31,7 +31,7 @@ async def create_scan(payload: ScanRequest) -> StartScanResponse:
 
 
 @router.get("/{scan_id}/status", response_model=ScanStatusResponse)
-async def get_scan_status(scan_id: str) -> ScanStatusResponse:
+def get_scan_status(scan_id: str) -> ScanStatusResponse:
     record = get_scan(scan_id)
     if record is None:
         raise HTTPException(status_code=404, detail={"code": "scan_not_found", "message": "No scan with that ID."})
@@ -45,7 +45,7 @@ async def get_scan_status(scan_id: str) -> ScanStatusResponse:
 
 
 @router.get("/{scan_id}/results", response_model=ScanResultsResponse)
-async def get_scan_results(scan_id: str) -> ScanResultsResponse:
+def get_scan_results(scan_id: str) -> ScanResultsResponse:
     record = get_scan(scan_id)
     if record is None:
         raise HTTPException(status_code=404, detail={"code": "scan_not_found", "message": "No scan with that ID."})

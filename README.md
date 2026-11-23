@@ -187,13 +187,24 @@ pytest tests/ -q     # Includes a browser benchmark against local fixtures
 
 Frontend: `npx tsc --noEmit`, `npx eslint src/`, `npm run build`.
 
+## Saved site audits
+
+The submission form offers a single-page audit or a same-host crawl of up to 15 pages.
+Adding a competitor runs a second audit with the same mode. The dashboard shows crawl
+coverage, page-level evidence, comparison deltas, and copyable fixes tied to findings.
+GEO readiness has its own score and version alongside the existing 12-category score.
+
+History reopens saved reports in the same browser workspace and shows domain score
+trends. Reports can be downloaded as JSON, CSV, or PDF. SQLite stores new audit records
+at `backend/storage/audits.sqlite3` by default. Set `AUDIT_DATABASE_PATH` to place the file
+on a persistent volume when hosting the backend.
+
 ## Known limitations
 
-- In-memory stores only (scans, evaluations, benchmark results on disk but no history across
-  restarts) — fine for this phase, would need a database for anything long-lived.
-- No multi-page comparison UI yet — the backend capability (`/api/website/evaluate`) is built
-  and tested, but the frontend's scanning flow is still single-page; a new entry point for
-  "scan a whole site" is a separate follow-on, not an upgrade to an existing page.
+- Crawl findings describe the sampled pages and links with observed statuses. GEO
+  measures readiness based on observed site evidence.
+- A browser workspace key grants access to its history. Save reports before resetting
+  browser site data.
 - Lighthouse and the LLM SEO layer are both off by default (the former due to free-tier hosting
   memory limits, the latter because it needs your own `OPENAI_API_KEY`) — see
   `backend/README.md` for how to turn each on.

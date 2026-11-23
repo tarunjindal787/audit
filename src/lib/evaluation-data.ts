@@ -21,6 +21,8 @@ import type {
   VerificationStatus,
   RecommendationBucket,
   Evidence,
+  GeoResult,
+  RecommendationFix,
 } from "./evaluation-api";
 
 /**
@@ -47,6 +49,7 @@ export interface AdaptedRecommendation extends CategoryRecommendation {
   checkId?: string | null;
   affectedUrls?: string[];
   evidenceDetail?: Evidence | null;
+  fix?: RecommendationFix | null;
   priority?: Priority;
   estimatedEffort?: Effort;
   affectedUrl?: string;
@@ -83,6 +86,7 @@ export interface EvaluationDataSource {
   isReal: boolean;
   websiteUrl: string;
   overallScore: number | null;
+  geo: GeoResult | null;
   scoreCoveragePercent: number | null;
   grade: string | null;
   auditStatus: string;
@@ -105,6 +109,7 @@ export function getDemoDataSource(): EvaluationDataSource {
     isReal: false,
     websiteUrl: DEMO_WEBSITE_URL,
     overallScore: OVERALL_SCORE,
+    geo: null,
     scoreCoveragePercent: 100,
     grade: getGradeInfo(OVERALL_SCORE).label,
     auditStatus: AUDIT_STATUS,
@@ -188,6 +193,7 @@ export function adaptEvaluation(evaluation: BackendEvaluationResult): Evaluation
         checkId: rec.check_id,
         affectedUrls: rec.affected_urls?.length ? rec.affected_urls : [rec.affected_url],
         evidenceDetail: rec.evidence,
+        fix: rec.fix,
         priority: rec.priority,
         estimatedEffort: rec.estimated_effort,
         affectedUrl: rec.affected_url,
@@ -227,6 +233,7 @@ export function adaptEvaluation(evaluation: BackendEvaluationResult): Evaluation
 
   return {
     isReal: true,
+    geo: evaluation.geo ?? null,
     websiteUrl: evaluation.submitted_url,
     overallScore: evaluation.overall_score,
     scoreCoveragePercent: evaluation.score_coverage_percent,

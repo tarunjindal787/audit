@@ -40,8 +40,8 @@ export function ScoreGauge({
   const dashOffset = CIRCUMFERENCE * (1 - progress);
 
   return (
-    <div className={`relative select-none ${className}`} style={{ width: size, height: size }}>
-      <svg viewBox="0 0 220 220" className="absolute inset-0 h-full w-full overflow-visible">
+    <div className={`relative shrink-0 select-none ${className}`} style={{ width: size, height: size }} role="img" aria-label={score == null ? `${topText}: unscored` : `${topText}: ${score} out of 100`}>
+      <svg viewBox="0 0 220 220" aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible">
         <defs>
           <path id="gauge-top-arc" d="M 30 110 A 80 80 0 0 1 190 110" fill="none" />
           <path id="gauge-bottom-arc" d="M 190 112 A 80 80 0 0 1 30 112" fill="none" />
@@ -86,7 +86,7 @@ export function ScoreGauge({
         </text>
         <text fill={color} fontFamily="var(--font-mono)" fontSize="9" letterSpacing="0.26em" opacity="0.8">
           <textPath href="#gauge-bottom-arc" startOffset="50%" textAnchor="middle">
-            {bottomText}
+            {score == null ? "NO SCORE" : bottomText}
           </textPath>
         </text>
       </svg>

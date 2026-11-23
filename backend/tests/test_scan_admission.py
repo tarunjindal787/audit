@@ -10,7 +10,7 @@ from tests.conftest import make_scan_results
 
 
 @pytest.mark.asyncio
-async def test_scan_capacity_is_shared_and_released_after_completion(monkeypatch):
+async def test_scan_capacity_is_shared_and_released_after_completion(monkeypatch, audit_repository):
     release = asyncio.Event()
 
     def validate(url: str) -> ValidatedTarget:
@@ -21,7 +21,6 @@ async def test_scan_capacity_is_shared_and_released_after_completion(monkeypatch
         return make_scan_results(url=url).model_copy(update={"scan_id": scan_id})
 
     monkeypatch.setattr(scan_service.settings, "max_pending_scan_jobs", 1)
-    monkeypatch.setattr(scan_service, "_scans", {})
     monkeypatch.setattr(scan_service, "_scan_jobs", set())
     monkeypatch.setattr(scan_service, "validate_public_url", validate)
     monkeypatch.setattr(scan_service, "_execute_scan", execute)
@@ -36,7 +35,7 @@ async def test_scan_capacity_is_shared_and_released_after_completion(monkeypatch
                 busy = await client.post(path, json=payload)
                 assert busy.status_code == 503
                 assert busy.json()["detail"]["code"] == "scan_capacity_reached"
-            assert len(scan_service._scans) == 1
+            assert audit_repository.scan_count() == 1
 
             release.set()
             await asyncio.gather(*scan_service._scan_jobs)

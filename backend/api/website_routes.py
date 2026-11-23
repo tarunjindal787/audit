@@ -37,7 +37,7 @@ async def evaluate_website(request: WebsiteEvaluationRequest) -> WebsiteEvaluati
 
 
 @router.get("/evaluate/{website_evaluation_id}", response_model=WebsiteEvaluationResult)
-async def get_website_evaluation(website_evaluation_id: str) -> WebsiteEvaluationResult:
+def get_website_evaluation(website_evaluation_id: str) -> WebsiteEvaluationResult:
     result = website_evaluation_service.get_website_evaluation(website_evaluation_id)
     if result is None:
         raise HTTPException(

@@ -7,3 +7,6 @@ venv
 **/*.pyc
 storage/screenshots
 storage/lighthouse
+**/*.sqlite3
+**/*.sqlite3-wal
+**/*.sqlite3-shm

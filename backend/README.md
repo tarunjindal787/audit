@@ -24,15 +24,15 @@ backend/
 │   ├── screenshot.py          Screenshot file persistence
 │   └── network_inspector.py   Console + failed-request listeners attached to the page
 └── services/
-    └── scan_service.py        In-memory scan store + the async pipeline that runs every stage
+    └── scan_service.py        Async scanner pipeline with persistent scan records
 ```
 
-No database: scan state lives in an in-memory dict (`services/scan_service.py`), which is
-fine for this phase's scope (consistent with "no backend services/database" in Phase 1,
-now intentionally relaxed only as far as this scanning service, per Phase 2). Restarting the
-process loses in-flight/completed scan records — screenshots and Lighthouse reports on disk
-survive a restart, but there's no way to look them up without the scan_id that was already
-handed back to the frontend.
+SQLite stores audit runs, page scans, evaluations, site reports, and comparisons.
+FastAPI applies Alembic migrations at startup. The database defaults to
+`storage/audits.sqlite3`, configurable through `AUDIT_DATABASE_PATH`. Interrupted jobs keep
+their saved progress and can be retried. Use a persistent volume for the database and
+artifact directories on container hosts. The current Render configuration requires that
+volume to be configured separately.
 
 ## API endpoints
 
@@ -47,9 +47,18 @@ handed back to the frontend.
 | `POST` | `/api/website/evaluate` | Evaluates up to 15 pages and returns an aggregate with page-level IDs |
 | `GET` | `/api/website/evaluate/{website_evaluation_id}` | Retrieves a saved whole-site evaluation |
 | `GET` | `/api/benchmark/latest` | Reads the most recent saved benchmark report |
+| `POST` | `/api/audits` | Queues a single-page or crawl audit and returns its audit ID |
+| `GET` | `/api/audits/{audit_id}/status` | Reads audit progress and errors |
+| `GET` | `/api/audits/{audit_id}` | Reads the saved audit, including result data when available |
+| `POST` | `/api/comparisons` | Queues two audits with one comparison ID |
+| `GET` | `/api/comparisons/{comparison_id}` | Reads both audits and their measured differences |
+| `GET` | `/api/history`, `/api/history/trends` | Lists workspace audits and domain score trends |
+| `GET` | `/api/audits/{audit_id}/export?format=json\|csv\|pdf` | Downloads a stored report |
 
-Both scan submission endpoints return `503 scan_capacity_reached` when the worker's active and
-waiting jobs reach `MAX_PENDING_SCAN_JOBS`.
+New audit, comparison, history, and export routes require the browser's
+`X-Audit-Workspace` key. The API stores the key's hash. Comparison submissions reserve
+two slots under the shared `MAX_PENDING_SCAN_JOBS` cap. An exhausted queue returns
+`503 scan_capacity_reached`.
 
 ### Example: a completed scan's results (abridged)
 
@@ -126,16 +135,28 @@ docker run -p 8000:8000 webrate-ai-scanner
 
 ## Scanner network controls
 
-- Submitted URLs must use HTTP(S). The validator checks all DNS answers and rejects
-  non-public addresses. Playwright also validates intercepted document requests.
+- Submitted URLs must use HTTP(S). The validator checks DNS answers and rejects
+  non-public addresses. A redundant synthetic IPv6 answer using the well-known NAT64 prefix or
+  the IPv4-compatible prefix is discarded only when its matching, independently returned IPv4
+  address is public. Chromium also validates intercepted document requests, including redirects.
 - The robots and sitemap probe stays on the final page's origin, validates each request and
   redirect, and connects to a validated IP while preserving the HTTP host and TLS identity.
   Response reads, redirects, and request time are bounded.
-- Browser navigation uses `navigation_timeout_ms`. The main document size check limits the
-  body passed to extraction. Whole-page traffic also includes subresources.
+- `DNS_RESOLUTION_TIMEOUT_S` defaults to 8 seconds. `NAVIGATION_TIMEOUT_MS` defaults to 45,000 ms
+  for the main response and DOM readiness. Slow images and other background resources are outside
+  that readiness requirement. Full-load timing is reported when Chromium observed the load event.
+- `SCREENSHOT_TIMEOUT_MS` defaults to 6,000 ms per capture. `BROWSER_DIAGNOSTIC_TIMEOUT_S` defaults to
+  6 seconds per optional diagnostic and `MOBILE_CAPTURE_TIMEOUT_S` defaults to 35 seconds. If a
+  diagnostic cannot finish, the audit keeps the HTML and the evidence it collected.
+- `SCAN_TIMEOUT_S` defaults to 150 seconds for each page's browser capture. If the main document
+  was already validated, available evidence is saved even when capture reaches this limit.
+  Site metadata probes and optional Lighthouse use their own limits.
+- `CRAWL_TIMEOUT_S` defaults to 240 seconds for the homepage and discovered pages. The report
+  retains completed pages and flags timed-out coverage. If the homepage cannot be audited, the
+  crawl returns a failure with the homepage error. These settings can be set in the backend environment.
 
-Chromium resolves its own connections and can follow redirects or load subresources outside
-the intercepted document checks. Lighthouse validates its starting URL and then launches a
+Chromium resolves its own connections and can load subresources outside the intercepted document
+checks. Lighthouse validates its starting URL and then launches a
 separate browser. Deploy browser workers
 with network-level outbound restrictions to block connections to private infrastructure.
 
@@ -183,9 +204,8 @@ deterministic rule-based checks — see `services/confidence_engine.py`'s source
 
 ## Known limitations
 
-- **In-memory scan store** — restarting the process loses all scan records (not results files
-  on disk, just the ability to look them up by scan_id). Fine for this phase; would need Redis
-  or a DB for anything long-lived.
+- **SQLite deployment.** Run a single scanner worker against the persistent data volume.
+  The browser job queue keeps its existing per-process limits.
 - **Lighthouse is disabled by default in `config.py`** (`lighthouse_enabled`/
   `lighthouse_mobile_enabled`) — confirmed live on Render's free tier (512MB RAM, shared with
   the Python/uvicorn process) that Lighthouse's own separately-launched Chrome process reliably

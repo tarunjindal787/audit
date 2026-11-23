@@ -1,13 +1,13 @@
-"""In-memory evaluation store + the orchestration entrypoint the API routes call — mirrors
-`scan_service.py`'s pattern exactly (same in-memory-dict tradeoff, same reasons it's fine for
-this phase's scope: see that file's own docstring)."""
+"""Evaluate persisted scan evidence and save the resulting report snapshot."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
 from models.evaluation_models import EvaluationError, EvaluationResult, EvaluationStatus
+from persistence.repository import repository
 from services import evaluation_engine, scan_service
 
 
@@ -21,15 +21,12 @@ class ScanNotCompletedError(Exception):
         super().__init__(f"Scan is not completed (status={status})")
 
 
-_evaluations: dict[str, EvaluationResult] = {}
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 def get_evaluation(evaluation_id: str) -> EvaluationResult | None:
-    return _evaluations.get(evaluation_id)
+    return repository.get_evaluation(evaluation_id)
 
 
 async def start_evaluation(scan_id: str) -> EvaluationResult:
@@ -37,7 +34,7 @@ async def start_evaluation(scan_id: str) -> EvaluationResult:
     evaluation_engine), so this can simply be awaited rather than needing scan_service's
     create_task + polling pattern — a full evaluation over already-collected data finishes in
     well under a second, unlike a multi-stage browser scan."""
-    scan_record = scan_service.get_scan(scan_id)
+    scan_record = await asyncio.to_thread(scan_service.get_scan, scan_id)
     if scan_record is None:
         raise ScanNotFoundError(scan_id)
     if scan_record.status.value != "completed" or scan_record.results is None:
@@ -59,5 +56,5 @@ async def start_evaluation(scan_id: str) -> EvaluationResult:
             completed_at=_now(),
         )
 
-    _evaluations[evaluation_id] = result
+    await asyncio.to_thread(repository.save_evaluation, result)
     return result

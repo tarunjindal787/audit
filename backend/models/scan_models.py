@@ -122,6 +122,16 @@ class StructuredDataInfo(BaseModel):
     has_json_ld: bool = False
     json_ld_types: list[str] = Field(default_factory=list)
     count: int = 0
+    valid_blocks: int | None = None
+    invalid_blocks: int | None = None
+    entity_names: list[str] = Field(default_factory=list)
+
+
+class GeoPageSignals(BaseModel):
+    question_count: int = 0
+    labeled_answer_count: int = 0
+    list_item_count: int = 0
+    landmark_types: list[str] = Field(default_factory=list)
 
 
 class SeoInfo(BaseModel):
@@ -138,6 +148,7 @@ class SeoInfo(BaseModel):
     # -link check once other pages in the same crawl have also been scanned.
     internal_link_urls: list[str] = Field(default_factory=list)
     structured_data: StructuredDataInfo = Field(default_factory=StructuredDataInfo)
+    geo_signals: GeoPageSignals | None = None
 
 
 class ContentInfo(BaseModel):
@@ -290,9 +301,13 @@ class RobotsSitemapInfo(BaseModel):
     sitemap_declared_in_robots: bool = False
     sitemap_xml_present: bool = False
     sitemap_xml_status: int | None = None
+    sitemap_url: str | None = None
     # Page 4: URLs listed in the sitemap (same-domain, capped) — real page-discovery evidence
     # for the multi-page crawler, not just a presence check.
     sitemap_urls: list[str] = Field(default_factory=list)
+    robots_txt: str | None = None
+    llms_txt: str | None = None
+    llms_txt_status: int | None = None
 
 
 class MixedContentInfo(BaseModel):

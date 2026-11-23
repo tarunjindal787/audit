@@ -17,6 +17,7 @@ from services.analyzers import (
     accessibility_analyzer,
     content_analyzer,
     conversion_analyzer,
+    geo_analyzer,
     innovation_analyzer,
     mobile_analyzer,
     performance_analyzer,
@@ -28,6 +29,7 @@ from services.analyzers import (
     ux_analyzer,
 )
 from services.llm_seo_agent import analyze_seo_with_llm
+from services.fix_snippets import add_category_fixes
 from services.validation_engine import validate_category_result
 
 _ANALYZERS = {
@@ -79,8 +81,9 @@ def _merge_seo_results(primary: CategoryResult, additional: CategoryResult) -> C
 async def run_evaluation(evaluation_id: str, scan: ScanResults, started_at: str) -> EvaluationResult:
     category_results: dict[str, CategoryResult] = {}
 
-    results = await asyncio.gather(
-        *[asyncio.to_thread(analyze_fn, scan) for analyze_fn in _ANALYZERS.values()]
+    *results, geo = await asyncio.gather(
+        *[asyncio.to_thread(analyze_fn, scan) for analyze_fn in _ANALYZERS.values()],
+        asyncio.to_thread(geo_analyzer.analyze, scan),
     )
     for category_id, result in zip(_ANALYZERS.keys(), results, strict=True):
         category_results[category_id] = validate_category_result(result)
@@ -92,7 +95,7 @@ async def run_evaluation(evaluation_id: str, scan: ScanResults, started_at: str)
     category_results["seo"] = _merge_seo_results(category_results["seo"], llm_seo_result)
 
     for category_id, result in category_results.items():
-        category_results[category_id] = result.model_copy(
+        category_results[category_id] = add_category_fixes(result, scan).model_copy(
             update={"score_explanation": scoring_engine.explain_category_score(result)}
         )
 
@@ -114,6 +117,7 @@ async def run_evaluation(evaluation_id: str, scan: ScanResults, started_at: str)
         score_coverage_percent=coverage,
         grade=grade,
         categories=category_results,
+        geo=geo,
         total_checks=total_checks,
         passed_checks=passed_checks,
         failed_checks=failed_checks,

@@ -52,12 +52,12 @@ def _get_or_404(evaluation_id: str) -> EvaluationResult:
 
 
 @router.get("/evaluation/{evaluation_id}", response_model=EvaluationResult)
-async def get_evaluation(evaluation_id: str) -> EvaluationResult:
+def get_evaluation(evaluation_id: str) -> EvaluationResult:
     return _get_or_404(evaluation_id)
 
 
 @router.get("/evaluation/{evaluation_id}/issues", response_model=IssuesResponse)
-async def get_issues(
+def get_issues(
     evaluation_id: str,
     severity: Severity | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -80,14 +80,14 @@ async def get_issues(
 
 
 @router.get("/evaluation/{evaluation_id}/recommendations", response_model=RecommendationsResponse)
-async def get_recommendations(evaluation_id: str) -> RecommendationsResponse:
+def get_recommendations(evaluation_id: str) -> RecommendationsResponse:
     result = _get_or_404(evaluation_id)
     recs: list[Recommendation] = recommendation_engine.collect_recommendations(result.categories)
     return RecommendationsResponse(evaluation_id=evaluation_id, total=len(recs), recommendations=recs)
 
 
 @router.get("/evaluation/{evaluation_id}/categories", response_model=CategoriesResponse)
-async def get_categories(evaluation_id: str) -> CategoriesResponse:
+def get_categories(evaluation_id: str) -> CategoriesResponse:
     result = _get_or_404(evaluation_id)
     summaries = [
         CategorySummary(

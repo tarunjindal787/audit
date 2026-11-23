@@ -3,11 +3,8 @@ export type UrlValidationResult =
   | { ok: false; error: string };
 
 /**
- * Validates and normalizes a user-entered website URL.
- * - Rejects empty input.
- * - Adds https:// when no protocol is given.
- * - Only accepts http/https protocols.
- * - Requires a plausible hostname (contains a dot, no spaces).
+ * Validates URL syntax and adds HTTPS when the input omits a protocol.
+ * The scanning backend resolves the hostname and checks address eligibility.
  */
 export function validateAndNormalizeUrl(input: string): UrlValidationResult {
   const trimmed = input.trim();
@@ -44,11 +41,14 @@ export function validateAndNormalizeUrl(input: string): UrlValidationResult {
     return { ok: false, error: "Enter a public website URL without credentials." };
   }
 
-  if (!parsed.hostname.includes(".") || parsed.hostname.startsWith(".") || parsed.hostname.endsWith(".")) {
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const ipv6Literal = hostname.startsWith("[") && hostname.endsWith("]");
+  const dottedHostname = hostname.includes(".") && hostname.split(".").every(Boolean);
+  if (!ipv6Literal && hostname !== "localhost" && !dottedHostname) {
     return { ok: false, error: "Please enter a valid domain, e.g. yourwebsite.com" };
   }
 
-  parsed.hostname = parsed.hostname.toLowerCase();
+  parsed.hostname = hostname;
 
   return { ok: true, normalizedUrl: parsed.toString() };
 }

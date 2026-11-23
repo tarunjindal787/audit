@@ -7,7 +7,7 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
-from models.evaluation_models import CategoryId, Issue, Priority, Severity
+from models.evaluation_models import CategoryId, Evidence, FixArtifact, GeoResult, Issue, Priority, Severity
 
 
 class WebsiteEvaluationStatus(str, Enum):
@@ -29,6 +29,10 @@ class PageEvaluationSummary(BaseModel):
     overall_score: float | None = None
     grade: str | None = None
     error: str | None = None
+    error_code: str | None = None
+    final_url: str | None = None
+    http_status: int | None = None
+    redirect_chain: list[str] = Field(default_factory=list)
 
 
 class SitewideIssue(BaseModel):
@@ -43,6 +47,8 @@ class SitewideIssue(BaseModel):
     priority: Priority
     affected_pages: list[str]
     occurrence_count: int
+    evidence: Evidence | None = None
+    fix: FixArtifact | None = None
 
 
 class PageSpecificIssue(BaseModel):
@@ -57,13 +63,22 @@ class WebsiteEvaluationResult(BaseModel):
     max_pages: int
     pages_discovered: int
     pages_scanned: int
+    pages_attempted: int | None = None
+    pages_audited: int | None = None
+    pages_failed: int | None = None
+    internal_links_unchecked: int | None = None
+    crawl_timed_out: bool = False
     pages: list[PageEvaluationSummary] = Field(default_factory=list)
     overall_score: float | None = None
     grade: str | None = None
     category_scores: dict[str, float] = Field(default_factory=dict)
+    scoring_config_version: str = "1.0.0"
+    score_coverage_percent: float | None = None
+    geo: GeoResult | None = None
     sitewide_issues: list[SitewideIssue] = Field(default_factory=list)
     page_specific_issues: list[PageSpecificIssue] = Field(default_factory=list)
     highest_priority_problems: list[Issue] = Field(default_factory=list)
     started_at: str
     completed_at: str | None = None
     error: str | None = None
+    error_code: str | None = None

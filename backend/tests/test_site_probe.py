@@ -52,7 +52,9 @@ class SiteProbeTests(IsolatedAsyncioTestCase):
                 return httpx.Response(302, headers={"location": "/public/robots.txt"})
             if request.url.path == "/public/robots.txt":
                 return httpx.Response(200, stream=_Chunks(b"Sitemap: site.xml\n"))
-            return httpx.Response(200, stream=_Chunks(b"<loc>https://example.com/products</loc>"))
+            return httpx.Response(200, stream=_Chunks(
+                b"<urlset><url><loc>https://example.com/products</loc></url></urlset>"
+            ))
 
         result = await self._probe(respond)
 
@@ -95,8 +97,8 @@ class SiteProbeTests(IsolatedAsyncioTestCase):
 
     async def test_reads_only_a_bounded_sitemap_prefix(self):
         stream = _Chunks(
-            b"<loc>https://example.com/first</loc>" + (b" " * 500_000),
-            b"<loc>https://example.com/second</loc>",
+            b"<urlset><url><loc>https://example.com/first</loc></url>" + (b" " * 500_000),
+            b"<url><loc>https://example.com/second</loc></url></urlset>",
         )
 
         def respond(request: httpx.Request) -> httpx.Response:
@@ -123,11 +125,33 @@ class SiteProbeTests(IsolatedAsyncioTestCase):
         self.assertEqual(authorities, ["127.0.0.1:8399", "127.0.0.1:8399"])
         self.assertTrue(result.available)
 
+    async def test_sitemap_index_and_llms_share_the_bounded_origin_probe(self):
+        paths = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            documents = {
+                "/robots.txt": b"User-agent: OAI-SearchBot\nAllow: /\n",
+                "/llms.txt": b"# Example Website\n",
+                "/sitemap.xml": (
+                    b"<sitemapindex><sitemap><loc>https://example.com/pages.xml</loc></sitemap>"
+                    b"<sitemap><loc>https://third-party.test/maps.xml</loc></sitemap></sitemapindex>"
+                ),
+                "/pages.xml": b"<urlset><url><loc>https://example.com/item?a=1&amp;b=2</loc></url></urlset>",
+            }
+            return httpx.Response(200, stream=_Chunks(documents[request.url.path]))
+
+        result = await self._probe(respond, include_llms=True)
+        self.assertEqual(set(paths), {"/robots.txt", "/llms.txt", "/sitemap.xml", "/pages.xml"})
+        self.assertEqual(result.sitemap_urls, ["https://example.com/item?a=1&b=2"])
+        self.assertEqual(result.llms_txt_status, 200)
+        self.assertEqual(result.llms_txt, "# Example Website\n")
+
     def test_public_validation_rejects_shared_address_space(self):
         with self.assertRaises(URLValidationError) as context:
             validate_public_url("https://100.64.0.1/")
 
-        self.assertEqual(context.exception.code, "private_address_blocked")
+        self.assertEqual(context.exception.code, "non_public_address")
 
     async def test_lighthouse_rejects_an_unavailable_target_before_launch(self):
         with (

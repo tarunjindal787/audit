@@ -66,6 +66,7 @@ export interface BackendIssue {
   title: string;
   description: string;
   evidence: Evidence;
+  fix?: RecommendationFix | null;
   affected_url: string;
   severity: Severity;
   priority: Priority;
@@ -83,6 +84,7 @@ export interface BackendRecommendation {
   check_id?: string | null;
   affected_urls?: string[];
   evidence?: Evidence | null;
+  fix?: RecommendationFix | null;
   category: string;
   title: string;
   root_cause: string;
@@ -97,11 +99,38 @@ export interface BackendRecommendation {
   bucket: RecommendationBucket;
 }
 
+export interface RecommendationFix {
+  kind: "snippet" | "checklist";
+  language: string;
+  content: string;
+  placement?: string | null;
+  needs_input: boolean;
+}
+
+export interface GeoResult {
+  score: number | null;
+  coverage_percent: number | null;
+  rubric_version: string;
+  checks: BackendCheckResult[];
+  issues: BackendIssue[];
+  recommendations: BackendRecommendation[];
+  pages_measured?: number;
+  crawler_policies?: {
+    agent: string;
+    purpose: "search" | "training" | "training_and_grounding";
+    path: string;
+    status: "allowed" | "blocked" | "inconclusive";
+    matched_rule?: string | null;
+  }[];
+}
+
 export interface BackendCheckResult {
   check_id: string;
   label: string;
   status: CheckStatus;
   detail?: string | null;
+  affected_urls?: string[];
+  evidence?: Evidence | null;
 }
 
 export interface BackendCategoryResult {
@@ -128,6 +157,7 @@ export interface BackendEvaluationResult {
   score_coverage_percent: number | null;
   grade: string | null;
   categories: Record<string, BackendCategoryResult>;
+  geo?: GeoResult | null;
   total_checks: number;
   passed_checks: number;
   failed_checks: number;

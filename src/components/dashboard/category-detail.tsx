@@ -6,6 +6,7 @@ import { getCategoryById } from "@/lib/categories";
 import { ScoreGauge } from "./score-gauge";
 import { SeverityBadge } from "./severity-badge";
 import { EvidenceDetails } from "./evidence-details";
+import { FixSnippet } from "./fix-snippet";
 import { getGradeInfo } from "@/lib/scoring";
 import { useAuditData } from "./evaluation-data-provider";
 
@@ -189,6 +190,7 @@ export function CategoryDetail({ categoryId }: { categoryId: CategoryId }) {
                 )}
               </dl>
               <EvidenceDetails checkId={rec.checkId} affectedUrls={rec.affectedUrls} evidence={rec.evidenceDetail} />
+              <FixSnippet fix={rec.fix} />
             </div>
           ))}
         </div>

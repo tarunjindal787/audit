@@ -8,6 +8,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_ROOT))
 
@@ -32,6 +34,19 @@ from models.scan_models import (  # noqa: E402
     TypographySignal,
     UxInfo,
 )
+
+
+@pytest.fixture
+def audit_repository(monkeypatch, tmp_path):
+    from persistence.repository import AuditRepository, repository
+
+    isolated = AuditRepository(tmp_path / "audits.sqlite3")
+    monkeypatch.setattr(repository, "database_path", isolated.database_path)
+    monkeypatch.setattr(repository, "engine", isolated.engine)
+    monkeypatch.setattr(repository, "_schema_ready", False)
+    monkeypatch.setattr(repository, "_recovered", False)
+    yield repository
+    isolated.engine.dispose()
 
 
 def make_scan_results(

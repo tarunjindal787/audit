@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
-import { ShieldAlert, WifiOff } from "lucide-react";
-import Link from "next/link";
-import { Wordmark } from "@/components/shared/brand-mark";
+import { FileText, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { saveCompletedScanId } from "@/lib/audit-session";
 import { validateAndNormalizeUrl } from "@/lib/validation";
 import { storeSubmittedUrl, readSubmittedUrl } from "@/lib/site-url-storage";
 import { getScanStatus, startScan, ScanApiError } from "@/lib/scan-api";
+import { AuditProgress } from "./audit-progress";
+import { ScanFailure, ScanStatusCard, ScanStatusFooter, ScanStatusLayout, ScanStatusLink } from "./scan-status-layout";
 
 const FINISH_PAUSE_MS = 900;
 const POLL_INTERVAL_MS = 1200;
@@ -19,12 +18,22 @@ const MAX_POLL_RETRIES = 3;
 type Phase = "resolving" | "real" | "invalid-url" | "backend-error";
 
 export function ScanningExperience() {
+  const searchParams = useSearchParams();
+  const comparisonId = searchParams.get("comparison");
+  const auditId = searchParams.get("audit");
+  if (comparisonId) return <AuditProgress key={comparisonId} id={comparisonId} comparison />;
+  if (auditId) return <AuditProgress key={auditId} id={auditId} />;
+  return <LegacyScanningExperience />;
+}
+
+function LegacyScanningExperience() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("resolving");
   const [attempt, setAttempt] = useState(0);
   const [scanProgress, setScanProgress] = useState(0);
+  const [scanId, setScanId] = useState<string | null>(null);
   const [completedScanId, setCompletedScanId] = useState<string | null>(null);
   const [currentStageText, setCurrentStageText] = useState<string | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
@@ -63,6 +72,7 @@ export function ScanningExperience() {
         setPhase("real");
         const { scan_id } = await startScan(resolvedUrl!);
         if (cancelled) return;
+        setScanId(scan_id);
 
         const poll = async () => {
           if (cancelled) return;
@@ -126,104 +136,68 @@ export function ScanningExperience() {
 
   if (phase === "invalid-url") {
     return (
-      <StatusScreen
-        icon={<ShieldAlert className="size-7 text-critical" strokeWidth={1.75} />}
-        title="Invalid Website URL"
-        description={error?.message ?? "Enter a valid website URL to start an evaluation."}
-      />
+      <ScanStatusLayout title="Invalid website URL">
+        <ScanFailure title="Check the URL" detail={error?.message ?? "Enter a valid website URL to start an evaluation."} />
+        <ScanStatusFooter />
+      </ScanStatusLayout>
     );
   }
 
   if (phase === "backend-error") {
     const needsConfiguration = error?.code === "backend_not_configured";
+    const timedOut = error?.code === "navigation_timeout" || error?.code === "scan_timeout";
+    const detail = error?.message ?? "Something went wrong while scanning this website.";
+    const failure = { title: "Error details", detail };
     return (
-      <StatusScreen
-        icon={<WifiOff className="size-7 text-critical" strokeWidth={1.75} />}
-        title={needsConfiguration ? "Scanning Backend Is Not Configured" : "Scan Could Not Complete"}
-        description={error?.message ?? "Something went wrong while scanning this website."}
-        onRetry={() => {
-          if (needsConfiguration) {
-            window.location.reload();
-            return;
-          }
-          setError(null);
-          setScanProgress(0);
-          setCurrentStageText(null);
-          setPhase("real");
-          setAttempt((previous) => previous + 1);
-        }}
-      />
+      <ScanStatusLayout title={needsConfiguration ? "Scanning backend is not configured" : timedOut ? "Single Page timed out" : "Single Page could not complete"}>
+        {resolvedUrl ? (
+          <ScanStatusCard scope="Single Page" target={resolvedUrl} id={scanId} status="failed" progress={scanProgress} failure={failure} />
+        ) : <ScanFailure {...failure} />}
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-popover p-4 sm:p-6">
+          <Button type="button" className="min-h-11" onClick={() => {
+            if (needsConfiguration) {
+              window.location.reload();
+              return;
+            }
+            setError(null);
+            setScanId(null);
+            setScanProgress(0);
+            setCurrentStageText(null);
+            setPhase("real");
+            setAttempt((previous) => previous + 1);
+          }}>
+            <RotateCw aria-hidden="true" />Retry audit
+          </Button>
+          {scanId && (
+            <ScanStatusLink href={`/dashboard/raw-scan?scan=${encodeURIComponent(scanId)}`}><FileText aria-hidden="true" />View scan details</ScanStatusLink>
+          )}
+        </div>
+        <ScanStatusFooter />
+      </ScanStatusLayout>
     );
   }
 
   if (phase === "resolving" || !resolvedUrl) {
-    return <div className="min-h-screen bg-report-ruling" />;
+    return (
+      <ScanStatusLayout title="Preparing your scan">
+        <p role="status" className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />Checking the submitted URL…
+        </p>
+      </ScanStatusLayout>
+    );
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center bg-report-ruling px-6 py-16">
-      <Link href="/" className="mb-10">
-        <Wordmark />
-      </Link>
-
-      <div className="w-full max-w-md">
-        <div className="text-center">
-          <span className="rounded-sm bg-secondary px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-            Live Browser Scan
-          </span>
-          <h1 className="mt-4 font-display text-2xl font-semibold tracking-[-0.01em]">
-            {isDone ? "Inspection Complete" : "Inspecting Your Website"}
-          </h1>
-          <p className="mt-1.5 break-all font-mono text-sm text-muted-foreground">{resolvedUrl}</p>
-        </div>
-
-        <div className="mt-8">
-          <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
-            <span>{isDone ? "Scan complete" : currentStageText || "Starting browser scan…"}</span>
-          </div>
-          <div className="mt-2 h-[6px] w-full overflow-hidden rounded-sm bg-border">
-            <motion.div
-              className="h-full rounded-sm bg-flag"
-              animate={{ width: `${scanProgress}%` }}
-              transition={{ duration: 0.35, ease: "easeOut" }}
-            />
-          </div>
-          <p className="mt-1.5 text-right font-mono text-xs text-muted-foreground">{scanProgress}%</p>
-        </div>
-
-        <p className="mt-6 text-center text-xs leading-relaxed text-muted-foreground">
-          The dashboard uses evidence from this scan to calculate category scores.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function StatusScreen({
-  icon,
-  title,
-  description,
-  onRetry,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  onRetry?: () => void;
-}) {
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-report-ruling px-6 text-center">
-      <Link href="/" className="mb-10">
-        <Wordmark />
-      </Link>
-      {icon}
-      <h1 className="mt-5 font-display text-2xl font-semibold tracking-[-0.01em]">{title}</h1>
-      <p role="alert" className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">{description}</p>
-      <div className="mt-6 flex items-center gap-4">
-        {onRetry && <Button onClick={onRetry}>Retry scan</Button>}
-        <Link href="/" className="text-sm font-medium text-flag underline underline-offset-4 hover:text-flag/80">
-          Try a different URL
-        </Link>
-      </div>
-    </div>
+    <ScanStatusLayout title={isDone ? "Inspection complete" : "Inspecting your website"}>
+      <ScanStatusCard
+        scope="Single Page"
+        target={resolvedUrl}
+        id={scanId}
+        status={isDone ? "completed" : scanId ? "running" : "queued"}
+        progress={scanProgress}
+        stage={isDone ? "Scan complete" : currentStageText || "Starting browser scan…"}
+      />
+      <ScanStatusFooter />
+    </ScanStatusLayout>
   );
 }

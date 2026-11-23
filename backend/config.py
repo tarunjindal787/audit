@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import PositiveInt
+from pydantic import PositiveFloat, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent
@@ -20,7 +20,13 @@ class Settings(BaseSettings):
 
     # Scan limits — bound every external call so one hostile or broken target can't hang a
     # worker indefinitely or exhaust disk/memory.
-    navigation_timeout_ms: int = 30_000
+    dns_resolution_timeout_s: PositiveFloat = 8.0
+    navigation_timeout_ms: PositiveInt = 45_000
+    screenshot_timeout_ms: PositiveInt = 6_000
+    browser_diagnostic_timeout_s: PositiveFloat = 6.0
+    mobile_capture_timeout_s: PositiveFloat = 35.0
+    scan_timeout_s: PositiveFloat = 150.0
+    crawl_timeout_s: PositiveFloat = 240.0
     # Generous on purpose: verified live on Render's free tier that a real Lighthouse run can
     # take well over 90s under its shared, limited CPU (90s timed out there; the browser scan
     # itself — screenshots, extraction — completed fine in the same window). This still fails
@@ -45,6 +51,7 @@ class Settings(BaseSettings):
 
     screenshot_dir: Path = BACKEND_ROOT / "storage" / "screenshots"
     lighthouse_dir: Path = BACKEND_ROOT / "storage" / "lighthouse"
+    audit_database_path: Path = BACKEND_ROOT / "storage" / "audits.sqlite3"
 
     desktop_viewport: tuple[int, int] = (1440, 900)
     mobile_viewport: tuple[int, int] = (390, 844)

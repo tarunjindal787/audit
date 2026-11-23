@@ -29,19 +29,19 @@ export default function RecommendationsPage() {
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-[-0.01em]">Recommendations</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {allRecommendations.length} recommendations across all categories, ranked by severity —{" "}
-          {highPriorityCount} tied to a critical or high-severity issue.
+          {allRecommendations.length} recommendations ranked by severity. {highPriorityCount} critical or high-severity findings.
         </p>
       </div>
 
       {hasBucketData && (
-        <div className="flex flex-wrap gap-2">
+        <div aria-label="Filter recommendations" role="group" className="flex flex-wrap gap-2">
           {BUCKET_TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
+              aria-pressed={activeBucket === tab.id}
               onClick={() => setActiveBucket(tab.id)}
-              className={`rounded-sm px-3 py-1.5 font-mono text-xs font-medium uppercase tracking-[0.06em] transition-colors ${
+              className={`min-h-9 rounded-md px-3 py-1.5 font-mono text-xs font-medium uppercase tracking-[0.06em] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
                 activeBucket === tab.id
                   ? "bg-flag text-primary-foreground"
                   : "bg-secondary text-muted-foreground hover:text-foreground"
@@ -56,11 +56,11 @@ export default function RecommendationsPage() {
       {recommendations.length === 0 ? (
         <div className="rounded-lg border border-foreground/12 bg-popover px-6 py-10 text-center text-sm text-muted-foreground">
           {allRecommendations.length === 0
-            ? "No recommendations — every checked item passed."
+            ? "No recommendations were generated from the available findings."
             : "No recommendations in this group."}
         </div>
       ) : (
-        <div className="rounded-lg border border-foreground/12 bg-popover px-6">
+        <div className="grid gap-4">
           {recommendations.map((rec) => (
             <RecommendationCard
               key={`${rec.categoryId}-${rec.issueId ?? rec.title}`}
@@ -76,6 +76,7 @@ export default function RecommendationsPage() {
               checkId={rec.checkId}
               affectedUrls={rec.affectedUrls}
               evidence={rec.evidenceDetail}
+              fix={rec.fix}
               expanded
             />
           ))}

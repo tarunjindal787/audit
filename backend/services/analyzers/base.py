@@ -5,6 +5,8 @@ true rather than a convention each analyzer has to remember."""
 
 from __future__ import annotations
 
+from typing import Literal
+
 from models.evaluation_models import (
     CATEGORY_WEIGHTS,
     CategoryId,
@@ -26,7 +28,7 @@ class CategoryBuilder:
     from both the numerator and denominator, so they neither help nor hurt the score — they
     just show up in `unavailable_count` for transparency."""
 
-    def __init__(self, category: CategoryId, affected_url: str):
+    def __init__(self, category: CategoryId | Literal["geo"], affected_url: str):
         self.category = category
         self.affected_url = affected_url
         self._checks: list[CheckResult] = []
@@ -127,7 +129,7 @@ class CategoryBuilder:
         score = round((passed / denom) * 100, 1) if denom > 0 else None
         return CategoryResult(
             category=self.category,
-            weight=CATEGORY_WEIGHTS[self.category],
+            weight=CATEGORY_WEIGHTS.get(self.category, 0),
             score=score,
             checks=self._checks,
             issues=self._issues,

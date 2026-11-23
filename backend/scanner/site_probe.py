@@ -4,21 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import deque
 from dataclasses import dataclass
+from xml.etree import ElementTree
 
 import httpx
 
 from config import settings
 from models.scan_models import RobotsSitemapInfo
+from scanner.robots import blocks_default_crawling
 from security.url_validation import URLValidationError, validate_public_url
 
 _SITEMAP_RE = re.compile(r"(?im)^[ \t]*sitemap:[ \t]*(\S+)")
-_DISALLOW_ALL_RE = re.compile(r"(?im)^[ \t]*disallow:[ \t]*/[ \t]*\r?$")
-_LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
 _MAX_REDIRECTS = 5
 _MAX_ROBOTS_BYTES = 20_000
+_MAX_LLMS_BYTES = 100_000
 _MAX_SITEMAP_BYTES = 500_000
 _MAX_SITEMAP_URLS = 50
+_MAX_SITEMAP_FILES = 5
+_MAX_SITEMAP_DEPTH = 2
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ class _ProbeResponse:
     url: httpx.URL
     status: int
     text: str = ""
+    complete: bool = False
 
 
 def _same_origin(url: httpx.URL, origin: httpx.URL) -> bool:
@@ -34,18 +39,18 @@ def _same_origin(url: httpx.URL, origin: httpx.URL) -> bool:
     )
 
 
-async def _read_prefix(response: httpx.Response, max_bytes: int) -> str:
+async def _read_prefix(response: httpx.Response, max_bytes: int) -> tuple[str, bool]:
     # Avoid unbounded decompression when a server ignores Accept-Encoding: identity.
     if response.headers.get("content-encoding", "identity").lower() != "identity":
-        return ""
+        return "", False
 
     body = bytearray()
     async for chunk in response.aiter_raw():
         remaining = max_bytes - len(body)
         body.extend(chunk[:remaining])
         if len(body) == max_bytes:
-            break
-    return body.decode("utf-8-sig", errors="replace")
+            return body.decode("utf-8-sig", errors="replace"), False
+    return body.decode("utf-8-sig", errors="replace"), True
 
 
 async def _fetch_at_origin(
@@ -74,8 +79,8 @@ async def _fetch_at_origin(
                         url = url.join(response.headers["location"])
                         break
 
-                    text = await _read_prefix(response, max_bytes) if response.status_code == 200 else ""
-                    return _ProbeResponse(url, response.status_code, text)
+                    text, complete = await _read_prefix(response, max_bytes) if response.status_code == 200 else ("", False)
+                    return _ProbeResponse(url, response.status_code, text, complete)
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 continue
         else:
@@ -99,8 +104,80 @@ async def _fetch(
         return None
 
 
+def _sitemap_entries(response: _ProbeResponse) -> tuple[list[str], list[str]]:
+    if response.status != 200 or re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", response.text, re.IGNORECASE):
+        return [], []
+    parser = ElementTree.XMLPullParser(events=("start", "end"))
+    path: list[str] = []
+    pages: list[str] = []
+    indexes: list[str] = []
+    try:
+        parser.feed(response.text)
+        for event, element in parser.read_events():
+            if event == "start":
+                path.append(element.tag.rsplit("}", 1)[-1])
+                continue
+            loc = (element.text or "").strip()
+            if loc and len(loc) <= 2048:
+                if path == ["urlset", "url", "loc"]:
+                    pages.append(loc)
+                elif path == ["sitemapindex", "sitemap", "loc"]:
+                    indexes.append(loc)
+            element.clear()
+            path.pop()
+            if len(pages) >= _MAX_SITEMAP_URLS and not indexes:
+                break
+    except (ElementTree.ParseError, ValueError):
+        pass
+    return pages, indexes
+
+
+async def _sitemap_urls(
+    client: httpx.AsyncClient,
+    root: _ProbeResponse | None,
+    origin: httpx.URL,
+    addresses: tuple[str, ...],
+) -> list[str]:
+    if root is None:
+        return []
+    urls: list[str] = []
+    fetched = {root.url}
+    frontier: deque[tuple[_ProbeResponse, int]] = deque([(root, 0)])
+    deadline = asyncio.get_running_loop().time() + settings.site_probe_timeout_s
+    while frontier and len(urls) < _MAX_SITEMAP_URLS:
+        response, depth = frontier.popleft()
+        pages, indexes = _sitemap_entries(response)
+        for loc in pages:
+            try:
+                if _same_origin(httpx.URL(loc), origin) and loc not in urls:
+                    urls.append(loc)
+            except (httpx.InvalidURL, ValueError):
+                continue
+            if len(urls) >= _MAX_SITEMAP_URLS:
+                return urls
+        if depth >= _MAX_SITEMAP_DEPTH:
+            continue
+        for loc in indexes:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if len(fetched) >= _MAX_SITEMAP_FILES or remaining <= 0:
+                break
+            try:
+                child = response.url.join(loc).copy_with(fragment=None)
+                if child in fetched or not _same_origin(child, origin):
+                    continue
+                fetched.add(child)
+                nested = await asyncio.wait_for(
+                    _fetch(client, child, origin, addresses, _MAX_SITEMAP_BYTES), timeout=remaining
+                )
+            except (httpx.InvalidURL, ValueError, asyncio.TimeoutError):
+                continue
+            if nested is not None:
+                frontier.append((nested, depth + 1))
+    return urls
+
+
 async def probe_robots_and_sitemap(
-    final_url: str, *, allow_loopback_for_benchmark: bool = False
+    final_url: str, *, allow_loopback_for_benchmark: bool = False, include_llms: bool = False
 ) -> RobotsSitemapInfo:
     try:
         url = httpx.URL(final_url)
@@ -128,7 +205,14 @@ async def probe_robots_and_sitemap(
         trust_env=False,
         headers={"Accept-Encoding": "identity"},
     ) as client:
-        robots = await _fetch(client, origin.join("/robots.txt"), origin, addresses, _MAX_ROBOTS_BYTES)
+        if include_llms:
+            robots, llms = await asyncio.gather(
+                _fetch(client, origin.join("/robots.txt"), origin, addresses, _MAX_ROBOTS_BYTES),
+                _fetch(client, origin.join("/llms.txt"), origin, addresses, _MAX_LLMS_BYTES),
+            )
+        else:
+            robots = await _fetch(client, origin.join("/robots.txt"), origin, addresses, _MAX_ROBOTS_BYTES)
+            llms = None
         robots_text = robots.text if robots else ""
         sitemap_match = _SITEMAP_RE.search(robots_text)
         sitemap_url = origin.join("/sitemap.xml")
@@ -140,27 +224,20 @@ async def probe_robots_and_sitemap(
             except (httpx.InvalidURL, ValueError):
                 pass
         sitemap = await _fetch(client, sitemap_url, origin, addresses, _MAX_SITEMAP_BYTES)
-
-    sitemap_urls: list[str] = []
-    if sitemap:
-        for match in _LOC_RE.finditer(sitemap.text):
-            loc = match.group(1)
-            try:
-                if _same_origin(httpx.URL(loc), origin) and loc not in sitemap_urls:
-                    sitemap_urls.append(loc)
-            except httpx.InvalidURL:
-                continue
-            if len(sitemap_urls) >= _MAX_SITEMAP_URLS:
-                break
+        sitemap_urls = await _sitemap_urls(client, sitemap, origin, addresses)
 
     return RobotsSitemapInfo(
         available=robots is not None or sitemap is not None,
         reason="robots_and_sitemap_probes_failed" if robots is None and sitemap is None else None,
         robots_txt_present=bool(robots and robots.status == 200),
         robots_txt_status=robots.status if robots else None,
-        robots_txt_disallow_all=bool(_DISALLOW_ALL_RE.search(robots_text)),
+        robots_txt_disallow_all=bool(robots and robots.complete and blocks_default_crawling(robots_text)),
         sitemap_declared_in_robots=sitemap_match is not None,
         sitemap_xml_present=bool(sitemap and sitemap.status == 200),
         sitemap_xml_status=sitemap.status if sitemap else None,
+        sitemap_url=str(sitemap.url) if sitemap else None,
         sitemap_urls=sitemap_urls,
+        robots_txt=robots.text if robots and robots.complete else None,
+        llms_txt=llms.text if llms and llms.complete else None,
+        llms_txt_status=llms.status if llms else None,
     )

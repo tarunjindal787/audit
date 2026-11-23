@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -13,6 +14,7 @@ from bs4 import BeautifulSoup
 from models.scan_models import (
     BasicInfo,
     ContentInfo,
+    GeoPageSignals,
     HeadingInfo,
     PageSignalsInfo,
     SeoInfo,
@@ -21,6 +23,8 @@ from models.scan_models import (
 )
 
 _WORD_RE = re.compile(r"[A-Za-z0-9']+")
+_LANDMARK_TAGS = {"main", "article", "header", "footer", "nav", "aside", "section"}
+_LANDMARK_ROLES = {"main", "article", "banner", "contentinfo", "navigation", "complementary", "region"}
 
 _SOCIAL_HOSTS = {
     "facebook.com": "facebook",
@@ -87,12 +91,17 @@ def extract_seo_info(html: str, final_url: str) -> SeoInfo:
     seen_internal: set[str] = set()
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if not href or href.startswith("#") or href.startswith("mailto:") or href.startswith("tel:"):
+        if not href or href.startswith("#"):
             continue
-        link_host = urlparse(href).hostname
-        if link_host is None or link_host == parsed_final.hostname:
-            internal_links += 1
+        try:
             absolute = urljoin(final_url, href).split("#", 1)[0]
+            link = urlparse(absolute)
+        except ValueError:
+            continue
+        if link.scheme not in ("http", "https") or not link.hostname or link.username is not None:
+            continue
+        if link.hostname == parsed_final.hostname:
+            internal_links += 1
             if absolute not in seen_internal and len(internal_link_urls) < 25:
                 seen_internal.add(absolute)
                 internal_link_urls.append(absolute)
@@ -110,23 +119,79 @@ def extract_seo_info(html: str, final_url: str) -> SeoInfo:
         external_links=external_links,
         internal_link_urls=internal_link_urls,
         structured_data=_extract_structured_data(soup),
+        geo_signals=_extract_geo_signals(soup, headings),
     )
 
 
 def _extract_structured_data(soup: BeautifulSoup) -> StructuredDataInfo:
     scripts = soup.find_all("script", attrs={"type": re.compile("^application/ld\\+json$", re.I)})
     types: list[str] = []
+    names: list[str] = []
+    valid_blocks = 0
+    invalid_blocks = 0
     for script in scripts:
         try:
-            payload = json.loads(script.string or "")
-        except (ValueError, TypeError):
+            payload = json.loads(script.string or "", parse_constant=_reject_json_constant)
+        except (ValueError, TypeError, RecursionError):
+            invalid_blocks += 1
             continue
-        entries = payload if isinstance(payload, list) else [payload]
-        for entry in entries:
-            if isinstance(entry, dict) and entry.get("@type"):
-                type_value = entry["@type"]
-                types.append(type_value if isinstance(type_value, str) else str(type_value))
-    return StructuredDataInfo(has_json_ld=len(scripts) > 0, json_ld_types=types[:10], count=len(scripts))
+        if not isinstance(payload, (dict, list)) or not payload:
+            invalid_blocks += 1
+            continue
+        valid_blocks += 1
+        pending = deque(payload if isinstance(payload, list) else [payload])
+        for _ in range(1000):
+            if not pending:
+                break
+            entry = pending.popleft()
+            if not isinstance(entry, dict):
+                continue
+            type_value = entry.get("@type")
+            for label in type_value if isinstance(type_value, list) else [type_value]:
+                if isinstance(label, str) and label.strip() and len(types) < 50:
+                    label = label.strip()[:256]
+                    if label not in types:
+                        types.append(label)
+            name = entry.get("name")
+            if isinstance(name, str) and name.strip() and type_value and len(names) < 30:
+                name = name.strip()[:200]
+                if name not in names:
+                    names.append(name)
+            for field in ("@graph", "mainEntity", "author", "publisher", "brand"):
+                nested = entry.get(field)
+                if isinstance(nested, list):
+                    pending.extend(nested[:1000])
+                elif isinstance(nested, dict):
+                    pending.append(nested)
+    return StructuredDataInfo(
+        has_json_ld=bool(scripts),
+        json_ld_types=types,
+        count=len(scripts),
+        valid_blocks=valid_blocks,
+        invalid_blocks=invalid_blocks,
+        entity_names=names,
+    )
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Non-JSON number: {value}")
+
+
+def _extract_geo_signals(soup: BeautifulSoup, headings: list[HeadingInfo]) -> GeoPageSignals:
+    content = soup.select_one("main, [role='main'], article") or soup.body
+    landmarks = {tag.name for tag in soup.find_all(sorted(_LANDMARK_TAGS))}
+    landmarks.update(
+        role
+        for tag in soup.find_all(attrs={"role": True})
+        for role in str(tag["role"]).lower().split()
+        if role in _LANDMARK_ROLES
+    )
+    return GeoPageSignals(
+        question_count=sum(heading.text.rstrip().endswith("?") for heading in headings),
+        labeled_answer_count=len(content.select("details > summary, dl > dt + dd")) if content else 0,
+        list_item_count=len(content.find_all("li")) if content else 0,
+        landmark_types=sorted(landmarks),
+    )
 
 
 def extract_content_info(html: str, seo: SeoInfo) -> ContentInfo:
