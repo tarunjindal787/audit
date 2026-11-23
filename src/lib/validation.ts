@@ -20,6 +20,10 @@ export function validateAndNormalizeUrl(input: string): UrlValidationResult {
     return { ok: false, error: "URLs can't contain spaces. Check for typos and try again." };
   }
 
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return { ok: false, error: "Only http and https websites are supported." };
+  }
+
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 
   let parsed: URL;
@@ -34,6 +38,10 @@ export function validateAndNormalizeUrl(input: string): UrlValidationResult {
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, error: "Only http and https websites are supported." };
+  }
+
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Enter a public website URL without credentials." };
   }
 
   if (!parsed.hostname.includes(".") || parsed.hostname.startsWith(".") || parsed.hostname.endsWith(".")) {

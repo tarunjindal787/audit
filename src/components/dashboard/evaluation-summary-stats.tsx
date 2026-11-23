@@ -2,14 +2,15 @@
 
 import { TrendingUp, TrendingDown, AlertTriangle, Flame } from "lucide-react";
 import { EVALUATION_CATEGORIES } from "@/lib/categories";
-import { useEvaluationData } from "./evaluation-data-provider";
+import { useAuditData } from "./evaluation-data-provider";
 
 export function EvaluationSummaryStats() {
-  const { data } = useEvaluationData();
+  const data = useAuditData();
 
-  const ranked = EVALUATION_CATEGORIES.map((c) => ({ id: c.id, name: c.name, score: data.scores[c.id] ?? 0 })).sort(
-    (a, b) => b.score - a.score,
-  );
+  const ranked = EVALUATION_CATEGORIES.flatMap((category) => {
+    const score = data.scores[category.id];
+    return score === undefined ? [] : [{ name: category.name, score }];
+  }).sort((a, b) => b.score - a.score);
   const strongest = ranked[0];
   const weakest = ranked[ranked.length - 1];
   const allIssues = data.getAllIssues();
@@ -19,15 +20,15 @@ export function EvaluationSummaryStats() {
   const stats = [
     {
       label: "Strongest Category",
-      value: strongest.name,
-      meta: `${strongest.score} / 100`,
+      value: strongest?.name ?? "—",
+      meta: strongest ? `${strongest.score} / 100` : "Unscored",
       icon: TrendingUp,
       tone: "text-pass",
     },
     {
       label: "Weakest Category",
-      value: weakest.name,
-      meta: `${weakest.score} / 100`,
+      value: weakest?.name ?? "—",
+      meta: weakest ? `${weakest.score} / 100` : "Unscored",
       icon: TrendingDown,
       tone: "text-flag",
     },

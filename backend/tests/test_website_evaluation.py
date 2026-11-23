@@ -1,7 +1,13 @@
 from __future__ import annotations
 
-from models.evaluation_models import CheckStatus
-from services import evaluation_engine
+from fastapi.testclient import TestClient
+
+from config import settings
+from main import app
+from models.scan_models import ResponseInfo
+from scanner.browser import ScanBrowserError
+from security.url_validation import ValidatedTarget
+from services import evaluation_engine, evaluation_service, scan_service, website_evaluation_service
 from services.site_crawler import discover_pages
 from services.website_evaluation_service import _aggregate_category_scores, _group_issues
 from tests.conftest import make_scan_results
@@ -49,6 +55,47 @@ def test_discover_pages_respects_max_pages_cap():
     many_links = [f"https://example.com/page-{i}" for i in range(20)]
     pages = discover_pages("https://example.com/", many_links, [], max_pages=3)
     assert len(pages) == 3
+
+
+def test_website_evaluation_page_ids_resolve_through_detail_routes(monkeypatch):
+    root = "https://example.test/"
+    about = "https://example.test/about"
+
+    async def validate_url(url):
+        return ValidatedTarget(url=url, hostname="example.test", resolved_ips=())
+
+    async def scan_page(scan_id, url):
+        links = [about] if url == root else []
+        return make_scan_results(url=url, internal_link_urls=links).model_copy(update={"scan_id": scan_id})
+
+    monkeypatch.setattr(scan_service, "validate_url_for_api", validate_url)
+    monkeypatch.setattr(scan_service, "run_scan_for_url", scan_page)
+    monkeypatch.setattr(scan_service, "_scans", {})
+    monkeypatch.setattr(evaluation_service, "_evaluations", {})
+    monkeypatch.setattr(website_evaluation_service, "_website_evaluations", {})
+    monkeypatch.setattr(settings, "openai_api_key", None)
+
+    with TestClient(app) as client:
+        response = client.post("/api/website/evaluate", json={"url": root, "max_pages": 2})
+        assert response.status_code == 200
+        report = response.json()
+        assert report["status"] == "completed"
+        assert [page["url"] for page in report["pages"]] == [root, about]
+
+        for page in report["pages"]:
+            scan_id = page["scan_id"]
+            status = client.get(f"/api/scans/{scan_id}/status")
+            assert status.status_code == 200
+            assert status.json()["status"] == "completed"
+            assert status.json()["progress"] == 100
+
+            scan = client.get(f"/api/scans/{scan_id}/results")
+            assert scan.status_code == 200
+            assert scan.json()["results"]["submitted_url"] == page["url"]
+
+            evaluation = client.get(f"/api/evaluation/{page['evaluation_id']}")
+            assert evaluation.status_code == 200
+            assert evaluation.json()["scan_id"] == scan_id
 
 
 # ---- website_evaluation_service aggregation (internal consistency) ----
@@ -142,3 +189,38 @@ def test_detect_broken_internal_links_ignores_healthy_links():
         [("https://example.test/a", page_a), ("https://example.test/b", page_b)]
     )
     assert issues == []
+
+
+async def test_website_preserves_error_status_for_broken_links_without_scoring_error_page(monkeypatch):
+    root = "https://example.test/"
+    broken = "https://example.test/broken"
+
+    async def validate_url(url):
+        return ValidatedTarget(url=url, hostname="example.test", resolved_ips=())
+
+    async def scan_page(scan_id, url):
+        if url == broken:
+            raise ScanBrowserError(
+                "The website returned HTTP 404.",
+                "target_http_error",
+                ResponseInfo(status_code=404, final_url="https://example.test/error"),
+            )
+        return make_scan_results(url=root, internal_link_urls=[broken]).model_copy(update={"scan_id": scan_id})
+
+    monkeypatch.setattr(scan_service, "validate_url_for_api", validate_url)
+    monkeypatch.setattr(scan_service, "run_scan_for_url", scan_page)
+    monkeypatch.setattr(scan_service, "_scans", {})
+    monkeypatch.setattr(evaluation_service, "_evaluations", {})
+    monkeypatch.setattr(website_evaluation_service, "_website_evaluations", {})
+    monkeypatch.setattr(settings, "openai_api_key", None)
+
+    report = await website_evaluation_service.start_website_evaluation(root, max_pages=2)
+
+    assert report.pages[1].url == broken
+    assert report.pages[1].status == "failed"
+    assert report.pages[1].overall_score is None
+    assert report.pages[1].evaluation_id is None
+    issue = next(item for item in report.page_specific_issues if item.issue.issue_id.startswith("SEO-CROSSPAGE-"))
+    assert issue.page_url == root
+    assert issue.issue.evidence.observed_value == 404
+    assert issue.issue.evidence.extra["target_url"] == broken

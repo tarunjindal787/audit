@@ -1,25 +1,11 @@
 """
 URL validation and SSRF defense.
 
-The scanner's whole job is "fetch whatever URL a stranger gives us" — that is
-the textbook SSRF shape. This module is the single gate every URL must pass
-through before a browser ever navigates to it, and `is_request_allowed` is
-re-applied to every main-frame navigation (including redirects) from inside
-the browser via Playwright route interception in `scanner/browser.py`, so a
-hostname that resolves safely at submission time but redirects to an
-internal address later is still caught.
-
-Residual risk, stated honestly rather than silently assumed away: this
-validates the DNS resolution *before* each navigation, not the live TCP
-connection's peer address. A sufficiently time-boxed DNS-rebinding attack
-(the DNS record changing between our check and Chromium's own connect) is a
-known, hard-to-fully-close gap for any scanner built on a full browser engine
-rather than a hand-rolled HTTP client with IP pinning — this module closes
-the common case (direct submission of a private/loopback/link-local target,
-and redirects to one) without claiming to be a formally proven SSRF-proof
-system. No active/intrusive probing of any kind is performed here or
-anywhere in the scanner — only passive inspection of what the target
-willingly serves.
+The API validates submitted URLs and the Playwright route handler checks
+intercepted document URLs. These checks run before Chromium connects.
+Chromium resolves addresses independently and can make requests outside that
+handler, so deployments need network-level egress restrictions. The robots
+and sitemap probe connects directly to the IP addresses returned here.
 """
 
 from __future__ import annotations
@@ -61,13 +47,10 @@ def _is_blocked_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return True  # unparsable address — fail closed
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_reserved or ip.is_multicast or (
+        isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
     )
 
 
@@ -104,7 +87,7 @@ def validate_public_url(raw_url: str) -> ValidatedTarget:
 
 
 def validate_hostname(hostname: str, *, context_url: str) -> ValidatedTarget:
-    """Validates a bare hostname (used both for the initial URL and for every redirect hop)."""
+    """Resolve a hostname and require every returned address to be public."""
     lowered = hostname.lower().rstrip(".")
 
     if lowered in _BLOCKED_HOSTNAMES or any(lowered.endswith(s) for s in _BLOCKED_HOSTNAME_SUFFIXES):
@@ -138,7 +121,7 @@ _NON_NETWORK_SCHEMES = {"data", "blob", "about"}
 
 
 def is_request_allowed(url: str) -> bool:
-    """Lightweight boolean check for route-interception use (every in-browser navigation).
+    """Lightweight boolean check for intercepted browser document URLs.
 
     Non-network schemes (data:/blob:/about:) carry no hostname to validate and pose no SSRF
     risk — they never leave the renderer process — so they pass through untouched. Everything

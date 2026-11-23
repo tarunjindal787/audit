@@ -49,11 +49,15 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _merge_category_results(primary: CategoryResult, additional: CategoryResult) -> CategoryResult:
-    """Appends an additional analyzer's checks/issues/recommendations onto an already-built
-    CategoryResult and recomputes its score with the same passed/(passed+failed) formula
-    CategoryBuilder.build() uses — used to layer the optional LLM SEO agent's findings onto the
-    rule-based seo_analyzer's result without the two analyzers needing to know about each other."""
+def _merge_seo_results(primary: CategoryResult, additional: CategoryResult) -> CategoryResult:
+    """Combine rule-based and optional LLM checks using the existing category formula."""
+    # Both analyzers start numbering at SEO-001. Keep their issue and recommendation links unique.
+    llm_issue_ids = {issue.issue_id: f"{issue.issue_id}-llm" for issue in additional.issues}
+    llm_issues = [issue.model_copy(update={"issue_id": llm_issue_ids[issue.issue_id]}) for issue in additional.issues]
+    llm_recommendations = [
+        recommendation.model_copy(update={"issue_id": llm_issue_ids[recommendation.issue_id]})
+        for recommendation in additional.recommendations
+    ]
     passed = primary.passed_count + additional.passed_count
     failed = primary.failed_count + additional.failed_count
     unavailable = primary.unavailable_count + additional.unavailable_count
@@ -62,8 +66,8 @@ def _merge_category_results(primary: CategoryResult, additional: CategoryResult)
     return primary.model_copy(
         update={
             "checks": primary.checks + additional.checks,
-            "issues": primary.issues + additional.issues,
-            "recommendations": primary.recommendations + additional.recommendations,
+            "issues": primary.issues + llm_issues,
+            "recommendations": primary.recommendations + llm_recommendations,
             "passed_count": passed,
             "failed_count": failed,
             "unavailable_count": unavailable,
@@ -85,7 +89,7 @@ async def run_evaluation(evaluation_id: str, scan: ScanResults, started_at: str)
     # Genuinely async (network I/O), unlike the 12 analyzers above — and a no-op, zero-network-
     # call pass-through when no OPENAI_API_KEY is configured (see llm_seo_agent.py).
     llm_seo_result = await analyze_seo_with_llm(scan)
-    category_results["seo"] = _merge_category_results(category_results["seo"], llm_seo_result)
+    category_results["seo"] = _merge_seo_results(category_results["seo"], llm_seo_result)
 
     for category_id, result in category_results.items():
         category_results[category_id] = result.model_copy(

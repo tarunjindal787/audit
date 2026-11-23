@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent
@@ -26,7 +27,8 @@ class Settings(BaseSettings):
     # closed to available=false on a genuinely hung process, just with more realistic headroom.
     lighthouse_timeout_s: int = 170
     max_response_body_bytes: int = 15 * 1024 * 1024  # 15 MB cap on the main document response
-    max_concurrent_scans: int = 3
+    max_concurrent_scans: PositiveInt = 3
+    max_pending_scan_jobs: PositiveInt = 12  # Active and waiting API jobs, including whole-site evaluations.
 
     # Lighthouse. Set LIGHTHOUSE_CHROME_PATH to pin a specific Chrome/Chromium binary (e.g. the
     # one Playwright already downloaded) instead of letting chrome-launcher search the system.

@@ -143,8 +143,7 @@ class RecommendationBucket(str, Enum):
 
 
 class Recommendation(BaseModel):
-    """One per `Issue` (joined by `issue_id`) — kept as a separate object, per the spec, so the
-    API can serve `/recommendations` without the full issue/evidence payload."""
+    """Fix and evidence for one failed check, linked to its finding by `issue_id`."""
 
     issue_id: str
     category: CategoryId
@@ -157,6 +156,9 @@ class Recommendation(BaseModel):
     priority: Priority
     estimated_effort: Effort
     affected_url: str
+    check_id: str | None = None
+    affected_urls: list[str] = Field(default_factory=list)
+    evidence: Evidence | None = None
     documentation_url: str | None = None
     # Set by services/recommendation_engine.py's classify_recommendation, not by the analyzer —
     # the bucket is a function of (priority, effort) alone, decided in one place so e.g. "quick

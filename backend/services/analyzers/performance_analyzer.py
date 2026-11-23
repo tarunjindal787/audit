@@ -131,25 +131,29 @@ def _how_to_fix_for_metric(key: str) -> list[str]:
 
 def _check_response_time(b: CategoryBuilder, scan: ScanResults) -> None:
     rt = scan.load_timing.response_time_ms
+    label = "Document time to first byte at most 1 second"
     if rt is None:
-        b.unavailable("response_time", "Initial response time under 1s", "not_measured")
+        b.unavailable("response_time", label, "not_measured")
         return
     if rt <= 1000:
-        b.passed("response_time", "Initial response time under 1s", detail=f"{rt:.0f}ms")
+        b.passed("response_time", label, detail=f"{rt:.0f} ms")
     else:
         severity = Severity.HIGH if rt > 3000 else Severity.MEDIUM
         b.failed(
-            "response_time", "Initial response time under 1s",
-            title=f"Slow initial server response ({rt:.0f}ms)",
-            description="Time from navigation start to the main document response, measured during this scan.",
+            "response_time", label,
+            title=f"Slow document time to first byte ({rt:.0f} ms)",
+            description="The browser measured the time from navigation start to the first byte of the main document.",
             severity=severity,
             priority=derive_priority(severity),
-            impact="A slow server response delays everything downstream — the browser can't start rendering until this completes.",
-            recommendation="Investigate server/backend response time: database query performance, server-side rendering cost, or hosting capacity.",
-            how_to_fix=["Profile the server-side request handling for this page.", "Check for slow database queries or uncached expensive computations.", "Consider a CDN or edge caching for static/cacheable responses."],
+            impact="A late first byte delays the browser's receipt of HTML and discovery of its resources.",
+            recommendation="Check redirects, connection timing, and server processing for this URL.",
+            how_to_fix=[
+                "Inspect the document request timing in browser developer tools.",
+                "If the server wait dominates, profile request handling and review caching.",
+            ],
             expected_benefit="Faster responses benefit every subsequent load-time metric.",
             estimated_effort=Effort.MEDIUM,
-            evidence=Evidence(observed_value=round(rt), expected_value="<=1000ms"),
+            evidence=Evidence(observed_value=rt, expected_value="<= 1000 ms", extra={"metric": "document_ttfb_ms"}),
         )
 
 

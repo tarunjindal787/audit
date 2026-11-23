@@ -3,25 +3,28 @@
 import { useEffect, useState } from "react";
 import { EVALUATION_CATEGORIES } from "@/lib/categories";
 import { getGradeInfo } from "@/lib/scoring";
-import { useEvaluationData } from "@/components/dashboard/evaluation-data-provider";
+import { useAuditData } from "@/components/dashboard/evaluation-data-provider";
+import { EvidenceDetails } from "@/components/dashboard/evidence-details";
 import { ScoreGauge } from "@/components/dashboard/score-gauge";
 import { GradeChip } from "@/components/dashboard/grade-chip";
 import { SeverityBadge } from "@/components/dashboard/severity-badge";
 import { SEVERITY_ORDER, SEVERITY_LABEL } from "@/data/demo-results";
-import { getLatestBenchmark, type BenchmarkReport, type ConfidenceLevel } from "@/lib/evaluation-api";
+import { getLatestBenchmark, isEvaluationBackendConfigured, type BenchmarkReport, type ConfidenceLevel } from "@/lib/evaluation-api";
 
 const CONFIDENCE_LEVELS: ConfidenceLevel[] = ["very_high", "high", "medium", "low"];
 
 function useBenchmarkReport() {
-  const [report, setReport] = useState<BenchmarkReport | null | "loading">("loading");
+  const [report, setReport] = useState<BenchmarkReport | null | "loading" | "error">("loading");
   useEffect(() => {
+    if (!isEvaluationBackendConfigured()) return;
+
     let cancelled = false;
     getLatestBenchmark()
       .then((r) => {
         if (!cancelled) setReport(r);
       })
       .catch(() => {
-        if (!cancelled) setReport(null);
+        if (!cancelled) setReport("error");
       });
     return () => {
       cancelled = true;
@@ -31,9 +34,9 @@ function useBenchmarkReport() {
 }
 
 export default function ReportsPage() {
-  const { data } = useEvaluationData();
+  const data = useAuditData();
   const benchmark = useBenchmarkReport();
-  const grade = getGradeInfo(data.overallScore);
+  const grade = data.overallScore === null ? null : getGradeInfo(data.overallScore);
   const allIssues = data.getAllIssues();
   const allRecommendations = data.getAllRecommendationsRanked();
   const issuesBySeverity = SEVERITY_ORDER.map((severity) => ({
@@ -61,7 +64,7 @@ export default function ReportsPage() {
       {/* Summary */}
       <section className="rounded-lg border border-foreground/12 bg-popover p-6 sm:p-8">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
-          <ScoreGauge score={data.overallScore} gradeLabel={grade.label} tag={grade.tag} size={120} />
+          <ScoreGauge score={data.overallScore} gradeLabel={data.grade} tag={grade?.tag ?? null} size={120} />
           <div className="min-w-0">
             <p className="font-mono text-sm text-muted-foreground">{data.websiteUrl}</p>
             <p className="mt-2 text-[15px] leading-relaxed text-foreground/85">{data.summary}</p>
@@ -108,7 +111,7 @@ export default function ReportsPage() {
       )}
 
       {/* Benchmark accuracy — a separate, system-wide measurement, never a per-scan number */}
-      {benchmark !== "loading" && benchmark !== null && (
+      {benchmark && typeof benchmark !== "string" && (
         <section>
           <h2 className="font-display text-lg font-semibold tracking-[-0.01em]">Accuracy & Coverage (Benchmark)</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -139,6 +142,11 @@ export default function ReportsPage() {
       {benchmark === null && (
         <section className="rounded-lg border border-dashed border-foreground/20 p-4 text-xs text-muted-foreground">
           No benchmark has been run yet in this backend environment.
+        </section>
+      )}
+      {benchmark === "error" && (
+        <section role="status" className="rounded-lg border border-dashed border-foreground/20 p-4 text-xs text-muted-foreground">
+          Benchmark results could not be loaded.
         </section>
       )}
 
@@ -237,6 +245,7 @@ export default function ReportsPage() {
                 </div>
                 <p className="mt-1.5 text-sm font-medium text-foreground/90">{rec.title}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{rec.how}</p>
+                <EvidenceDetails checkId={rec.checkId} affectedUrls={rec.affectedUrls} evidence={rec.evidenceDetail} />
               </div>
             ))
           )}

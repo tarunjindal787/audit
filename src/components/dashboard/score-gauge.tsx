@@ -7,9 +7,9 @@ const TAG_COLOR: Record<StatusTag, string> = {
 };
 
 interface ScoreGaugeProps {
-  score: number;
-  gradeLabel: string;
-  tag: StatusTag;
+  score: number | null;
+  gradeLabel: string | null;
+  tag: StatusTag | null;
   topText?: string;
   bottomText?: string;
   size?: number;
@@ -34,9 +34,9 @@ export function ScoreGauge({
   size = 200,
   className = "",
 }: ScoreGaugeProps) {
-  const color = TAG_COLOR[tag];
+  const color = tag ? TAG_COLOR[tag] : "var(--muted-foreground)";
   const ticks = Array.from({ length: 48 }, (_, i) => i);
-  const progress = Math.max(0, Math.min(100, score)) / 100;
+  const progress = score === null ? 0 : Math.max(0, Math.min(100, score)) / 100;
   const dashOffset = CIRCUMFERENCE * (1 - progress);
 
   return (
@@ -65,7 +65,7 @@ export function ScoreGauge({
         })}
 
         <circle cx="110" cy="110" r={RADIUS} fill="none" stroke="var(--border)" strokeWidth="3" />
-        <circle
+        {score !== null && <circle
           cx="110"
           cy="110"
           r={RADIUS}
@@ -76,7 +76,7 @@ export function ScoreGauge({
           strokeDasharray={CIRCUMFERENCE}
           strokeDashoffset={dashOffset}
           transform="rotate(-90 110 110)"
-        />
+        />}
         <circle cx="110" cy="110" r="62" fill="none" stroke={color} strokeWidth="1" opacity="0.3" />
 
         <text fill={color} fontFamily="var(--font-mono)" fontSize="9" letterSpacing="0.26em" opacity="0.8">
@@ -96,10 +96,10 @@ export function ScoreGauge({
           className="font-display font-semibold tabular-nums leading-none"
           style={{ fontSize: size * 0.2, color }}
         >
-          {score}
+          {score ?? "—"}
         </span>
         <span className="mt-1 font-mono text-[11px] font-medium uppercase tracking-[0.18em]" style={{ color }}>
-          {gradeLabel}
+          {gradeLabel ?? "Unscored"}
         </span>
       </div>
     </div>

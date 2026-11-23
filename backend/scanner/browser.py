@@ -6,12 +6,13 @@ submits a form, clicks a link, or executes anything beyond what loading the page
 
 from __future__ import annotations
 
-import time
+import asyncio
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Route, TimeoutError as PlaywrightTimeoutError, async_playwright
+from playwright.async_api import Page, Response, Route, TimeoutError as PlaywrightTimeoutError, async_playwright
 
 from config import settings
 from models.scan_models import (
@@ -44,9 +45,10 @@ from security.url_validation import URLValidationError, is_request_allowed
 
 
 class ScanBrowserError(Exception):
-    def __init__(self, message: str, code: str):
+    def __init__(self, message: str, code: str, response_info: ResponseInfo | None = None):
         self.message = message
         self.code = code
+        self.response_info = response_info
         super().__init__(message)
 
 
@@ -71,9 +73,10 @@ class NavigationResult:
 
 
 async def _guard_navigation(route: Route, *, allow_loopback_for_benchmark: bool = False) -> None:
-    """Route handler applied to every main-frame document request (initial nav + every
-    redirect hop) so a target that redirects to an internal address after passing the initial
-    check is still blocked before Chromium ever connects to it.
+    """Validate document URLs exposed to Playwright's route handler.
+
+    Browser subresources and redirect hops can run outside this handler. Use
+    network-level egress restrictions to constrain Chromium's connections.
 
     `allow_loopback_for_benchmark` exists for exactly one caller: benchmark/runner.py, which
     deliberately scans its own local fixture server (127.0.0.1) to compute precision/recall
@@ -82,7 +85,13 @@ async def _guard_navigation(route: Route, *, allow_loopback_for_benchmark: bool 
     weaken SSRF protection for any user-submitted URL."""
     request = route.request
     if request.resource_type == "document":
-        allowed = is_request_allowed(request.url)
+        try:
+            allowed = await asyncio.wait_for(
+                asyncio.to_thread(is_request_allowed, request.url), timeout=settings.navigation_timeout_ms / 1000
+            )
+        except asyncio.TimeoutError:
+            await route.abort("timedout")
+            return
         if not allowed and allow_loopback_for_benchmark:
             hostname = urlparse(request.url).hostname
             allowed = hostname in ("127.0.0.1", "localhost", "::1")
@@ -102,6 +111,125 @@ def _redirect_chain(response) -> list[str]:
         req = req.redirected_from
     chain.reverse()
     return chain
+
+
+def _validate_document_response(response: ResponseInfo) -> None:
+    status = response.status_code
+    if status == 429:
+        raise ScanBrowserError(
+            "The website rate-limited this scan (HTTP 429). Try again later.", "target_rate_limited", response
+        )
+    if status in (401, 403, 407, 451) or response.headers.get("cf-mitigated", "").lower() == "challenge":
+        raise ScanBrowserError(
+            f"The website blocked access to this page (HTTP {status}).", "target_blocked", response
+        )
+    if status is None or not 200 <= status < 300:
+        raise ScanBrowserError(
+            f"The website returned HTTP {status}. Check the URL or try again later.", "target_http_error", response
+        )
+    media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type and media_type not in ("text/html", "application/xhtml+xml"):
+        raise ScanBrowserError(
+            f"This URL returned {media_type}, so there is no HTML page to audit.", "target_not_html", response
+        )
+
+
+def _validate_document_content(html: str, response: ResponseInfo) -> None:
+    document = BeautifulSoup(html, "html.parser")
+    body = document.body
+    if body is not None:
+        challenge_form = body.select_one('form[action^="/cdn-cgi/challenge-platform/"], #cf-challenge-running')
+        for tag in body.find_all(["script", "style", "template", "noscript"]):
+            tag.extract()
+        text = body.get_text(" ", strip=True)
+        title = document.title.get_text(strip=True).casefold() if document.title else ""
+        access_screen = (
+            title in {"access denied", "request blocked", "verify you are human"}
+            and len(text) <= 800
+            and not body.find(["article", "nav"])
+        )
+        if challenge_form or access_screen:
+            raise ScanBrowserError(
+                "The website returned an access or bot-verification screen instead of the page.",
+                "target_blocked",
+                response,
+            )
+        content_elements = [
+            "img", "picture", "video", "audio", "canvas", "svg", "iframe", "object", "embed", "input", "button"
+        ]
+        if text or body.find(content_elements):
+            return
+
+    raise ScanBrowserError("The website returned an empty HTML page.", "target_empty", response)
+
+
+async def _load_document(page: Page, url: str) -> tuple[Response, ResponseInfo, str]:
+    try:
+        response = await page.goto(url, wait_until="load", timeout=settings.navigation_timeout_ms)
+    except PlaywrightTimeoutError as exc:
+        raise ScanBrowserError(
+            f"The website did not finish loading within {settings.navigation_timeout_ms / 1000:g} seconds.",
+            "navigation_timeout",
+        ) from exc
+    except PlaywrightError as exc:
+        message = str(exc)
+        if "net::ERR_BLOCKED_BY_CLIENT" in message or "blockedbyclient" in message.lower():
+            raise URLValidationError(
+                "The website redirected to a private or internal address and was blocked.", "blocked_redirect"
+            ) from exc
+        if "ERR_NAME_NOT_RESOLVED" in message:
+            raise ScanBrowserError("Could not resolve the website's hostname.", "dns_resolution_failed") from exc
+        if "ERR_CERT_" in message:
+            raise ScanBrowserError("Could not verify the website's TLS certificate.", "certificate_error") from exc
+        if "ERR_TIMED_OUT" in message or "ERR_CONNECTION_TIMED_OUT" in message:
+            raise ScanBrowserError("The connection to the website timed out.", "navigation_timeout") from exc
+        if "ERR_CONNECTION" in message or "ERR_ADDRESS_UNREACHABLE" in message:
+            raise ScanBrowserError("Could not connect to the website.", "connection_failed") from exc
+        raise ScanBrowserError(f"The website could not be loaded: {exc}", "navigation_failed") from exc
+
+    if response is None:
+        raise ScanBrowserError("The website did not return a response.", "no_response")
+
+    final_url = page.url
+    response_info = ResponseInfo(
+        status_code=response.status,
+        final_url=final_url,
+        redirect_chain=_redirect_chain(response)[:-1],
+        headers=dict(response.headers),
+        https=final_url.startswith("https://"),
+    )
+    _validate_document_response(response_info)
+
+    try:
+        body = await response.body()
+    except PlaywrightError:
+        body = None
+    if body is not None and len(body) > settings.max_response_body_bytes:
+        raise ScanBrowserError("The website's response was too large to process.", "response_too_large", response_info)
+
+    try:
+        html = await page.content()
+    except PlaywrightError as exc:
+        raise ScanBrowserError("Could not read the website's HTML page.", "target_unreadable", response_info) from exc
+    _validate_document_content(html, response_info)
+    return response, response_info, html
+
+
+async def _read_navigation_timing(page: Page) -> LoadTiming:
+    try:
+        values = await page.evaluate("""() => {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (!nav) return {};
+            const elapsed = (end) => end > nav.startTime ? end - nav.startTime : null;
+            return {
+                response_time_ms: elapsed(nav.responseStart),
+                dom_content_loaded_ms: elapsed(nav.domContentLoadedEventEnd),
+                load_event_ms: elapsed(nav.loadEventEnd),
+            };
+        }""")
+    except PlaywrightError:
+        return LoadTiming()
+    return LoadTiming(**values)
 
 
 async def run_browser_scan(
@@ -136,7 +264,10 @@ async def run_browser_scan(
         raise ScanBrowserError("Scan produced no result.", "unknown_browser_error")
 
     if settings.site_probe_enabled:
-        robots_sitemap = await probe_robots_and_sitemap(navigation_result.response_info.final_url or url)
+        robots_sitemap = await probe_robots_and_sitemap(
+            navigation_result.response_info.final_url or url,
+            allow_loopback_for_benchmark=allow_loopback_for_benchmark,
+        )
     else:
         robots_sitemap = RobotsSitemapInfo(available=False, reason="site_probe_disabled")
 
@@ -169,41 +300,7 @@ async def _scan_desktop(
 
     await page.route("**/*", _route_handler)
 
-    start = time.monotonic()
-    try:
-        response = await page.goto(url, wait_until="load", timeout=settings.navigation_timeout_ms)
-    except PlaywrightTimeoutError as exc:
-        await context.close()
-        raise ScanBrowserError(
-            f"The website took too long to respond (over {settings.navigation_timeout_ms / 1000:.0f}s).",
-            "navigation_timeout",
-        ) from exc
-    except PlaywrightError as exc:
-        await context.close()
-        message = str(exc)
-        if "net::ERR_BLOCKED_BY_CLIENT" in message or "blockedbyclient" in message.lower():
-            raise URLValidationError(
-                "The website redirected to a private or internal address and was blocked.", "blocked_redirect"
-            ) from exc
-        raise ScanBrowserError(f"The website could not be loaded: {exc}", "navigation_failed") from exc
-
-    if response is None:
-        await context.close()
-        raise ScanBrowserError("The website did not return a response.", "no_response")
-
-    elapsed_ms = (time.monotonic() - start) * 1000
-
-    try:
-        body = await response.body()
-        if len(body) > settings.max_response_body_bytes:
-            await context.close()
-            raise ScanBrowserError("The website's response was too large to process.", "response_too_large")
-    except PlaywrightError:
-        pass  # body already consumed/unavailable — not fatal, html below still works
-
-    html = await page.content()
-    final_url = page.url
-    redirect_chain = _redirect_chain(response)
+    response, response_info, html = await _load_document(page, url)
 
     horizontal_overflow = None
     try:
@@ -213,17 +310,7 @@ async def _scan_desktop(
     except PlaywrightError:
         pass
 
-    timing = LoadTiming(response_time_ms=round(elapsed_ms, 1))
-    try:
-        nav_timing = await page.evaluate(
-            "() => { const n = performance.getEntriesByType('navigation')[0]; "
-            "return n ? { dcl: n.domContentLoadedEventEnd, load: n.loadEventEnd } : null; }"
-        )
-        if nav_timing:
-            timing.dom_content_loaded_ms = nav_timing.get("dcl")
-            timing.load_event_ms = nav_timing.get("load")
-    except PlaywrightError:
-        pass
+    timing = await _read_navigation_timing(page)
 
     try:
         screenshot_bytes = await page.screenshot(type="png")
@@ -234,14 +321,6 @@ async def _scan_desktop(
         )
     except PlaywrightError as exc:
         screenshots["desktop"] = ScreenshotResult(available=False, reason=str(exc))
-
-    response_info = ResponseInfo(
-        status_code=response.status,
-        final_url=final_url,
-        redirect_chain=redirect_chain[:-1] if redirect_chain else [],
-        headers=dict(response.headers),
-        https=final_url.startswith("https://"),
-    )
 
     tls = TlsCertificateInfo(available=False, reason="not_https_or_unavailable")
     try:
@@ -262,7 +341,7 @@ async def _scan_desktop(
     typography = await run_typography_signal(page)
     images = await run_image_diagnostics(page)
     layout = await run_layout_signal(page)
-    mixed_content = detect_mixed_content(html, final_url)
+    mixed_content = detect_mixed_content(html, response_info.final_url or url)
 
     result = NavigationResult(
         html=html,
@@ -312,7 +391,7 @@ async def _scan_mobile(
     touch_targets = TouchTargetSignal(available=False, reason="navigation_failed")
     touch_targets_tablet = TouchTargetSignal(available=False, reason="navigation_failed")
     try:
-        await page.goto(url, wait_until="load", timeout=settings.navigation_timeout_ms)
+        await _load_document(page, url)
         screenshot_bytes = await page.screenshot(type="png")
         save_screenshot(scan_id, "mobile", screenshot_bytes)
         screenshots["mobile"] = ScreenshotResult(
@@ -329,7 +408,7 @@ async def _scan_mobile(
             touch_targets_tablet = await run_touch_target_signal(page)
         except PlaywrightError as exc:
             touch_targets_tablet = TouchTargetSignal(available=False, reason=f"viewport_resize_failed: {exc}"[:300])
-    except (PlaywrightError, PlaywrightTimeoutError) as exc:
+    except (PlaywrightError, ScanBrowserError, URLValidationError) as exc:
         screenshots["mobile"] = ScreenshotResult(available=False, reason=str(exc)[:300])
     finally:
         await context.close()

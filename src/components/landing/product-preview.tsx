@@ -1,4 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
+import Link from "next/link";
 import { EVALUATION_CATEGORIES } from "@/lib/categories";
 import { DEMO_AUDIT, getDemoCategoryResult } from "@/lib/demo-audit";
 import { getGradeInfo } from "@/lib/scoring";
@@ -23,6 +24,10 @@ export function ProductPreview() {
             Every evaluation reads like this — one overall score, every
             category accounted for, and recommendations ranked by impact.
           </p>
+          <Link href="/dashboard?demo=1" className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-flag hover:text-flag/80">
+            Open demo audit
+            <ArrowUpRight className="size-3.5" />
+          </Link>
         </div>
 
         <div className="mt-12 rounded-lg border border-foreground/12 bg-popover">

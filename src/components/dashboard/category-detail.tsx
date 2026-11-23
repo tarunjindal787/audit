@@ -5,15 +5,16 @@ import type { CategoryId } from "@/lib/categories";
 import { getCategoryById } from "@/lib/categories";
 import { ScoreGauge } from "./score-gauge";
 import { SeverityBadge } from "./severity-badge";
+import { EvidenceDetails } from "./evidence-details";
 import { getGradeInfo } from "@/lib/scoring";
-import { useEvaluationData } from "./evaluation-data-provider";
+import { useAuditData } from "./evaluation-data-provider";
 
 export function CategoryDetail({ categoryId }: { categoryId: CategoryId }) {
-  const { data } = useEvaluationData();
+  const data = useAuditData();
   const category = getCategoryById(categoryId);
-  const score = data.scores[categoryId] ?? 0;
+  const score = data.scores[categoryId] ?? null;
   const analysis = data.getCategoryAnalysis(categoryId);
-  const grade = getGradeInfo(score);
+  const grade = score === null ? null : getGradeInfo(score);
   const Icon = category.icon;
 
   return (
@@ -21,7 +22,7 @@ export function CategoryDetail({ categoryId }: { categoryId: CategoryId }) {
       {/* A. Category overview */}
       <div className="rounded-lg border border-foreground/12 bg-popover p-6 sm:p-7">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
-          <ScoreGauge score={score} gradeLabel={grade.label} tag={grade.tag} size={132} />
+          <ScoreGauge score={score} gradeLabel={grade?.label ?? null} tag={grade?.tag ?? null} size={132} />
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 text-muted-foreground">
               <Icon className="size-[18px]" strokeWidth={1.75} />
@@ -187,6 +188,7 @@ export function CategoryDetail({ categoryId }: { categoryId: CategoryId }) {
                   </div>
                 )}
               </dl>
+              <EvidenceDetails checkId={rec.checkId} affectedUrls={rec.affectedUrls} evidence={rec.evidenceDetail} />
             </div>
           ))}
         </div>

@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Next.js (App Router) + TypeScript + Tailwind CSS v4 + shadcn/ui + Framer Motion. User-selected explicitly over a lighter Vite/React or plain-React alternative.
+Next.js App Router, TypeScript, Tailwind CSS v4, shadcn/ui, and Framer Motion on the frontend. The Python backend uses FastAPI and Playwright.
 
 ## Users
 
@@ -24,15 +24,15 @@ Most website grading tools either run one narrow check (e.g. just performance or
 
 ## Operating Context
 
-This phase is frontend-only: no backend, no database, no real scanning API. All dashboard/report content is fixed sample data, explicitly labeled as a demo/preview. The 12 category names and their weights are defined once in a shared config (`src/lib/categories.ts`) and must not be redefined or hardcoded elsewhere. Build scope now covers both the marketing landing page (hero, product preview, features, how-it-works, evaluation-category breakdown, final CTA, footer) and the full evaluation dashboard (Overview, Website Evaluation table, Category Analysis, Recommendations, with Reports and Settings as polished placeholders) at `/dashboard`. A live scanning animation and real backend integration remain out of scope.
+The landing page accepts a URL for a live single-page audit. The dashboard shows the submitted audit, its loading state, or a clear error. The demo preview shows a labeled sample report. The dashboard includes overview, evaluation, category analysis, recommendations, reports, and raw evidence. Settings is a placeholder. Whole-site audits are available through the backend API. Audit records are stored in backend process memory.
 
 ## Capabilities and Constraints
 
 - URL input must validate: non-empty, http/https only, normalized safely (protocol defaulted to https when omitted), with understandable inline errors for malformed input.
-- Entered URL is held in frontend/session state and used to continue the flow; no network request is made against it.
+- The frontend holds the submitted URL for the scan flow. In live mode, FastAPI validates and scans the URL.
 - No per-render random scoring anywhere — all sample scores are fixed constants.
 - Constraint explicitly set by the requester: do not change evaluation category names or weights once defined.
-- Overall score is always `calculateOverallScore()` in `src/lib/scoring-engine.ts` (`Sum(score x weight)/100`) — never a second hardcoded number. On the canonical demo scores this correctly computes 84.08; the original request's worked example stated 84.19, which does not match its own stated inputs under the stated formula, so the engine's correct output is authoritative.
+- The overall score is a weighted average of the scored categories. The frontend computes demo scores in `src/lib/scoring.ts` and the backend computes live scores in `backend/services/scoring_engine.py`.
 
 ## Brand Commitments
 

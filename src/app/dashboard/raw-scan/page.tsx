@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, Loader2, ShieldAlert } from "lucide-react";
+import { useEvaluationData } from "@/components/dashboard/evaluation-data-provider";
+import { DashboardLink } from "@/components/dashboard/dashboard-link";
 import { getScanResults, screenshotSrc, ScanApiError, type ScanResultsPayload } from "@/lib/scan-api";
 
-type ViewState =
-  | { kind: "loading" }
-  | { kind: "no-scan" }
-  | { kind: "error"; message: string }
-  | { kind: "ready"; payload: ScanResultsPayload };
+type ScanResult =
+  | { scanId: string; kind: "error"; message: string }
+  | { scanId: string; kind: "ready"; payload: ScanResultsPayload };
 
 // The raw backend payload is intentionally loosely typed (see ScanResultsPayload) — this is an
 // exploratory Phase 2 view of whatever shape the scanner returns, read defensively throughout.
@@ -18,45 +18,52 @@ type ViewState =
 type AnyRecord = Record<string, any>;
 
 export default function RawScanPage() {
-  const [state, setState] = useState<ViewState>({ kind: "loading" });
+  const { scanId } = useEvaluationData();
+  const [result, setResult] = useState<ScanResult | null>(null);
+  const current = result?.scanId === scanId ? result : null;
 
   useEffect(() => {
-    const scanId = sessionStorage.getItem("webrate:lastScanId");
-    if (!scanId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- reads client-only sessionStorage once on mount
-      setState({ kind: "no-scan" });
-      return;
-    }
+    if (!scanId) return;
+
+    let cancelled = false;
     getScanResults(scanId)
-      .then((payload) => setState({ kind: "ready", payload }))
-      .catch((err) =>
-        setState({ kind: "error", message: err instanceof ScanApiError ? err.message : "Could not load scan results." }),
-      );
-  }, []);
+      .then((payload) => {
+        if (!cancelled) setResult({ scanId, kind: "ready", payload });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        let message = "Could not load scan results.";
+        if (error instanceof ScanApiError) {
+          message = error.code === "scan_not_found" ? "This scan is no longer available." : error.message;
+        }
+        setResult({ scanId, kind: "error", message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanId]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 lg:py-10">
       <div>
-        <Link href="/dashboard" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <DashboardLink href="/dashboard" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="size-3.5" />
           Back to Overview
-        </Link>
+        </DashboardLink>
         <h1 className="mt-3 font-display text-2xl font-semibold tracking-[-0.01em]">Raw Scan Data</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-          Real, live data collected by an actual browser scan — screenshots, response details, and technical
-          extraction. This is separate from the 12-category evaluation above, which is still fixed demo data;
-          turning this raw data into real category scores is a future phase.
+          Screenshots, response details, and technical evidence collected during the browser scan.
         </p>
       </div>
 
-      {state.kind === "loading" && (
+      {scanId && !current && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
           Loading scan results…
         </div>
       )}
 
-      {state.kind === "no-scan" && (
+      {!scanId && (
         <div className="rounded-lg border border-foreground/12 bg-popover p-8 text-center">
           <ShieldAlert className="mx-auto size-6 text-muted-foreground" />
           <p className="mt-3 text-sm text-muted-foreground">
@@ -69,11 +76,14 @@ export default function RawScanPage() {
         </div>
       )}
 
-      {state.kind === "error" && (
-        <div className="rounded-lg border border-critical/30 bg-critical/5 p-6 text-sm text-critical">{state.message}</div>
+      {current?.kind === "error" && (
+        <div role="alert" className="rounded-lg border border-critical/30 bg-critical/5 p-6 text-sm text-critical">
+          {current.message}{" "}
+          <Link href="/" className="font-medium underline underline-offset-4">Start a new scan</Link>
+        </div>
       )}
 
-      {state.kind === "ready" && <ScanResultsView payload={state.payload} />}
+      {current?.kind === "ready" && <ScanResultsView payload={current.payload} />}
     </div>
   );
 }
@@ -154,6 +164,7 @@ function ScanResultsView({ payload }: { payload: ScanResultsPayload }) {
         </p>
         <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <Row label="Title" value={extracted?.basic?.title} />
+          <Row label="Submitted URL" value={r.submitted_url} />
           <Row label="Final URL" value={extracted?.basic?.final_url} />
           <Row label="Meta description" value={extracted?.basic?.meta_description ?? "— none —"} />
           <Row label="Language" value={extracted?.basic?.language} />

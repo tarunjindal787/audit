@@ -49,7 +49,7 @@ siteplus/
     ├── main.py                    App entrypoint, mounts every router below
     ├── config.py                  All settings (timeouts, feature flags, API keys), one place
     ├── scanner/                   Phase 2: Playwright-driven real browser scanning
-    ├── security/url_validation.py SSRF/DNS-rebinding defense — every scan target passes through this
+    ├── security/url_validation.py Public URL validation for scan targets and site probes
     ├── models/                    Pydantic schemas (scan results, evaluation results, website results)
     ├── services/
     │   ├── analyzers/              The 12 category analyzers (Phase 3)
@@ -63,15 +63,14 @@ siteplus/
     │   └── recommendation_engine.py Aggregates + classifies recommendations
     ├── api/                        scan_routes.py, evaluation_routes.py, website_routes.py, benchmark_routes.py
     ├── benchmark/                  Phase 4's precision/recall/F1 framework — see below
-    └── tests/                      94 pytest tests covering all of the above
+    └── tests/                      Unit, API, and browser integration tests
 ```
 
 ## The evaluation pipeline, step by step
 
-1. **Submit a URL** (landing page, or `POST /api/scans`). `security/url_validation.py` rejects
-   anything that isn't a public http(s) host — localhost, private IPs, and cloud metadata
-   addresses are all blocked before Chromium ever connects, and redirects are re-checked on
-   every hop.
+1. **Submit a URL** (landing page, or `POST /api/scans`). `security/url_validation.py` accepts
+   public HTTP(S) targets and rejects private or otherwise non-public addresses. See the
+   backend README for the coverage of browser requests and site probes.
 2. **Real browser scan** (`scanner/browser.py`) — Playwright loads the page at both desktop and
    mobile viewports (plus a tablet re-measurement, no extra navigation) and collects: the
    rendered DOM, console errors, failed network requests, response headers, redirect chain,
@@ -104,8 +103,9 @@ siteplus/
    runs steps 2–8 per page, and aggregates: sitewide recurring issues are grouped once (not
    double-counted), and genuinely broken internal links are detected using other crawled pages'
    real status codes.
-10. **Dashboard** renders the result. With no backend configured, every page falls back to the
-    fixed demo dataset (`src/data/demo-results.ts`) — the same visual experience either way.
+10. **Dashboard** renders the completed audit by scan ID. The demo preview uses the sample
+    dataset in `src/data/demo-results.ts`. A submitted audit shows configuration, connection,
+    or evaluation errors when live results are unavailable.
 
 ## The 12 categories
 
@@ -132,7 +132,8 @@ so the two can never silently drift apart.
 
 **Frontend:**
 ```bash
-npm install
+npm ci
+cp .env.local.example .env.local  # Connects submitted audits to the local API.
 npm run dev          # http://localhost:3000
 ```
 
@@ -143,12 +144,16 @@ python -m venv venv && source venv/Scripts/activate   # Windows Git Bash
 pip install -r requirements.txt
 python -m playwright install chromium
 cp .env.example .env    # see backend/README.md for what to set
-uvicorn main:app --reload --port 8787
+uvicorn main:app --port 8787
 ```
 
-Then set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8787` in `.env.local` so the frontend talks to
-your local backend instead of showing demo data. Full backend details — deployment, security
-model, known limitations — are in `backend/README.md`.
+The frontend template sets `NEXT_PUBLIC_API_URL=http://127.0.0.1:8787`. Keep it in sync with
+the backend port and restart the Next.js dev server after changing it. Use the demo link to
+open the sample report. Full backend setup, deployment, and scanner limits are in
+`backend/README.md`.
+
+On Windows, use the Uvicorn command above so Playwright can start its browser process.
+Restart Uvicorn after backend code changes.
 
 ## The benchmark (`backend/benchmark/`)
 
@@ -177,7 +182,7 @@ over.
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-pytest tests/ -q     # 94 tests, ~15s, includes a live end-to-end benchmark run
+pytest tests/ -q     # Includes a browser benchmark against local fixtures
 ```
 
 Frontend: `npx tsc --noEmit`, `npx eslint src/`, `npm run build`.

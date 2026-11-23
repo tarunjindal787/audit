@@ -1,48 +1,32 @@
 "use client";
 
-import { Suspense, use, useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Menu, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Wordmark } from "@/components/shared/brand-mark";
 import { SidebarNav } from "./sidebar-nav";
-import { AUDIT_STATUS, DEMO_WEBSITE_URL } from "@/data/demo-results";
 import { EvaluationDataProvider, useEvaluationData } from "./evaluation-data-provider";
 
-function toDisplayUrl(url: string) {
-  return url.replace(/^https?:\/\//, "");
-}
-
-function ResolvedUrlText({ websiteUrlPromise }: { websiteUrlPromise: Promise<string> }) {
-  const url = use(websiteUrlPromise);
-  return <span className="truncate font-mono text-sm text-foreground/85">{toDisplayUrl(url)}</span>;
-}
-
-export function DashboardShell({
-  children,
-  websiteUrlPromise,
-}: {
-  children: React.ReactNode;
-  websiteUrlPromise: Promise<string>;
-}) {
+export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
-    <EvaluationDataProvider>
-      <ShellBody websiteUrlPromise={websiteUrlPromise}>{children}</ShellBody>
-    </EvaluationDataProvider>
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <EvaluationDataProvider>
+        <ShellBody>{children}</ShellBody>
+      </EvaluationDataProvider>
+    </Suspense>
   );
 }
 
-function ShellBody({
-  children,
-  websiteUrlPromise,
-}: {
-  children: React.ReactNode;
-  websiteUrlPromise: Promise<string>;
-}) {
+function ShellBody({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { phase } = useEvaluationData();
-  const modeLabel = phase === "real" ? "Live Evaluation" : phase === "loading" ? "Evaluating…" : "Demo Audit";
+  const { data, phase, errorMessage, retryEvaluation } = useEvaluationData();
+  const pathname = usePathname();
+  const isRawScan = pathname === "/dashboard/raw-scan";
+  const needsAudit = !isRawScan && pathname !== "/dashboard/settings";
+  const modeLabel = phase === "demo" ? "Demo Audit" : "Live Evaluation";
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -54,11 +38,6 @@ function ShellBody({
         </div>
         <div className="flex-1 py-2">
           <SidebarNav />
-        </div>
-        <div className="border-t border-border p-4">
-          <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-            {phase === "real" ? "Live Evaluation Dashboard" : "Demo Audit Dashboard"}
-          </p>
         </div>
       </aside>
 
@@ -76,21 +55,14 @@ function ShellBody({
 
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Globe className="size-4 shrink-0 text-muted-foreground" />
-            <Suspense
-              fallback={
-                <span className="truncate font-mono text-sm text-foreground/85">
-                  {toDisplayUrl(DEMO_WEBSITE_URL)}
-                </span>
-              }
-            >
-              <ResolvedUrlText websiteUrlPromise={websiteUrlPromise} />
-            </Suspense>
-            <span className="shrink-0 rounded-sm bg-pass/10 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-pass">
-              {AUDIT_STATUS}
+            <span className="truncate font-mono text-sm text-foreground/85">
+              {isRawScan ? "Raw Scan" : (data?.websiteUrl.replace(/^https?:\/\//, "") ?? "Website audit")}
             </span>
-            <span className="hidden shrink-0 rounded-sm bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground sm:inline-block">
-              {modeLabel}
-            </span>
+            {!isRawScan && (
+              <span className="shrink-0 rounded-sm bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+                {modeLabel}
+              </span>
+            )}
           </div>
 
           <Button
@@ -104,7 +76,23 @@ function ShellBody({
           </Button>
         </header>
 
-        <main className="flex-1 bg-background">{children}</main>
+        <main className="flex-1 bg-background">
+          {needsAudit && phase === "loading" && (
+            <p role="status" className="border-b border-border px-4 py-3 text-sm text-muted-foreground sm:px-6">
+              Loading your website evaluation…
+            </p>
+          )}
+          {needsAudit && phase === "evaluation-error" && (
+            <div className="border-b border-critical/30 bg-critical/5 px-4 py-3 sm:px-6">
+              <p role="alert" className="text-sm text-critical">{errorMessage}</p>
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                <Button size="sm" variant="outline" onClick={retryEvaluation}>Retry evaluation</Button>
+                <Link href="/" className="text-sm font-medium underline underline-offset-4">Start a new scan</Link>
+              </div>
+            </div>
+          )}
+          {(!needsAudit || data) && children}
+        </main>
       </div>
 
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>

@@ -65,11 +65,9 @@ def extract_seo_info(html: str, final_url: str) -> SeoInfo:
 
     headings: list[HeadingInfo] = []
     heading_counts = {f"h{i}": 0 for i in range(1, 7)}
-    for level in range(1, 7):
-        for tag in soup.find_all(f"h{level}"):
-            text = tag.get_text(strip=True)
-            headings.append(HeadingInfo(level=level, text=text))
-            heading_counts[f"h{level}"] += 1
+    for tag in soup.find_all(list(heading_counts)):
+        headings.append(HeadingInfo(level=int(tag.name[1]), text=tag.get_text(strip=True)))
+        heading_counts[tag.name] += 1
 
     images = soup.find_all("img")
     images_missing_alt = sum(1 for img in images if not (img.get("alt") or "").strip())

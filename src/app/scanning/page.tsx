@@ -4,7 +4,7 @@ import { ScanningExperience } from "@/components/scanning/scanning-experience";
 
 export const metadata: Metadata = {
   title: "Scanning — WebRate AI",
-  description: "Simulated website evaluation in progress.",
+  description: "Track the progress of a website audit.",
 };
 
 export default function ScanningPage() {

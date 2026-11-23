@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from models.evaluation_models import CheckStatus, Severity
 from models.scan_models import (
     AccessibilityAudit,
@@ -10,6 +12,7 @@ from models.scan_models import (
     RobotsSitemapInfo,
     TouchTargetSignal,
 )
+from scanner.page_extractor import extract_seo_info
 from services.analyzers import (
     accessibility_analyzer,
     content_analyzer,
@@ -67,6 +70,45 @@ def test_seo_noindex_is_critical():
     result = seo_analyzer.analyze(scan)
     issue = next(i for i in result.issues if "noindex" in i.title.lower())
     assert issue.severity == Severity.CRITICAL
+
+
+def test_heading_check_uses_dom_order():
+    scan = make_scan_results()
+    scan.extracted.seo = extract_seo_info(
+        "<h1>Main title</h1><section><h3>Subtopic</h3><h2>Topic</h2></section>",
+        scan.submitted_url,
+    )
+
+    assert [heading.level for heading in scan.extracted.seo.headings] == [1, 3, 2]
+    assert _check(seo_analyzer.analyze(scan), "heading_hierarchy").status == CheckStatus.FAILED
+
+
+@pytest.mark.parametrize("status", [None, 403, 429, 503])
+def test_seo_inconclusive_probes_do_not_generate_missing_file_recommendations(status):
+    scan = make_scan_results()
+    scan.audit_extras.robots_sitemap = RobotsSitemapInfo(
+        available=True, robots_txt_status=status, sitemap_xml_status=status,
+    )
+
+    result = seo_analyzer.analyze(scan)
+
+    probe_checks = {"robots_txt_present", "robots_txt_not_disallow_all", "sitemap_present"}
+    assert all(_check(result, check_id).status == CheckStatus.UNAVAILABLE for check_id in probe_checks)
+    assert not any(rec.check_id in probe_checks for rec in result.recommendations)
+
+
+def test_seo_missing_robots_and_sitemap_are_measured_findings():
+    scan = make_scan_results()
+    scan.audit_extras.robots_sitemap = RobotsSitemapInfo(
+        available=True, robots_txt_status=404, sitemap_xml_status=410,
+    )
+
+    result = seo_analyzer.analyze(scan)
+
+    robots = next(rec for rec in result.recommendations if rec.check_id == "robots_txt_present")
+    sitemap = next(rec for rec in result.recommendations if rec.check_id == "sitemap_present")
+    assert robots.evidence.observed_value == 404
+    assert sitemap.evidence.observed_value == 410
 
 
 def test_seo_robots_disallow_all_detected():

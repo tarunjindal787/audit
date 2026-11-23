@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { DashboardLink } from "./dashboard-link";
 import {
   LayoutDashboard,
   ClipboardList,
@@ -42,7 +42,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       {DASHBOARD_NAV_ITEMS.map((item) => {
         const active = isActive(pathname, item.href);
         return (
-          <Link
+          <DashboardLink
             key={item.href}
             href={item.href}
             onClick={onNavigate}
@@ -54,7 +54,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           >
             <item.icon className="size-[18px] shrink-0" strokeWidth={1.75} />
             <span className="truncate">{item.label}</span>
-          </Link>
+          </DashboardLink>
         );
       })}
     </nav>

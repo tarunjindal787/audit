@@ -1,6 +1,6 @@
-import { isBackendConfigured } from "./scan-api";
+import { API_BASE_URL, isBackendConfigured } from "./scan-api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+const REQUEST_TIMEOUT_MS = 60_000;
 
 export class EvaluationApiError extends Error {
   constructor(
@@ -13,14 +13,19 @@ export class EvaluationApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!API_BASE) throw new EvaluationApiError("Backend API is not configured.", "no_backend");
+  if (API_BASE_URL === null) throw new EvaluationApiError("Backend API is not configured.", "no_backend");
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new EvaluationApiError("The evaluation backend took too long to respond. You can retry the evaluation.", "request_timeout");
+    }
     throw new EvaluationApiError("Could not reach the evaluation backend.", "network_error");
   }
   if (!res.ok) {
@@ -75,6 +80,9 @@ export interface BackendIssue {
 
 export interface BackendRecommendation {
   issue_id: string;
+  check_id?: string | null;
+  affected_urls?: string[];
+  evidence?: Evidence | null;
   category: string;
   title: string;
   root_cause: string;
@@ -141,7 +149,27 @@ export async function startEvaluation(scanId: string): Promise<BackendEvaluation
 }
 
 export async function getEvaluation(evaluationId: string): Promise<BackendEvaluationResult> {
-  return request<BackendEvaluationResult>(`/api/evaluation/${evaluationId}`);
+  return request<BackendEvaluationResult>(`/api/evaluation/${encodeURIComponent(evaluationId)}`);
+}
+
+export async function getOrStartEvaluation(
+  scanId: string,
+  savedEvaluationId: string | null,
+): Promise<BackendEvaluationResult> {
+  if (savedEvaluationId) {
+    try {
+      const saved = await getEvaluation(savedEvaluationId);
+      if (saved.scan_id === scanId && saved.status === "completed") return saved;
+    } catch (error) {
+      if (!(error instanceof EvaluationApiError && error.code === "evaluation_not_found")) throw error;
+    }
+  }
+
+  const evaluation = await startEvaluation(scanId);
+  if (evaluation.scan_id !== scanId) {
+    throw new EvaluationApiError("The evaluation did not match the current scan.");
+  }
+  return evaluation;
 }
 
 // Shape mirrors benchmark/runner.py's report dict exactly.

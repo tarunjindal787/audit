@@ -11,10 +11,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from models.evaluation_models import Effort, EvaluationResult, Evidence, Issue, Priority, Severity
-from models.scan_models import ScanResults
+from models.evaluation_models import Effort, EvaluationResult, EvaluationStatus, Evidence, Issue, Priority, Severity
+from models.scan_models import ResponseInfo, ScanResults
 from models.website_models import (
     PageEvaluationSummary,
     PageSpecificIssue,
@@ -24,7 +26,7 @@ from models.website_models import (
 )
 from scanner.browser import ScanBrowserError
 from security.url_validation import URLValidationError
-from services import evaluation_engine, scan_service, scoring_engine
+from services import evaluation_service, scan_service, scoring_engine
 from services.confidence_engine import verify_and_score
 from services.severity_engine import derive_priority
 from services.site_crawler import discover_pages, normalize_url
@@ -42,39 +44,45 @@ def get_website_evaluation(website_evaluation_id: str) -> WebsiteEvaluationResul
     return _website_evaluations.get(website_evaluation_id)
 
 
-async def _scan_and_evaluate(url: str) -> tuple[PageEvaluationSummary, EvaluationResult | None, ScanResults | None]:
+@dataclass
+class _PageAudit:
+    summary: PageEvaluationSummary
+    evaluation: EvaluationResult | None = None
+    scan: ScanResults | None = None
+    unauditable_response: ResponseInfo | None = None
+
+
+async def _scan_and_evaluate(url: str) -> _PageAudit:
     scan_id = uuid.uuid4().hex[:16]
     try:
         validated = await scan_service.validate_url_for_api(url)
     except URLValidationError as exc:
-        return PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=exc.message), None, None
+        return _PageAudit(PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=exc.message))
 
     try:
         scan_results = await scan_service.run_scan_for_url(scan_id, validated.url)
     except ScanBrowserError as exc:
-        return PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=exc.message), None, None
-    except Exception as exc:  # noqa: BLE001 — one page's failure must not take down the whole crawl
-        return PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=str(exc)[:300]), None, None
-
-    evaluation_id = uuid.uuid4().hex[:16]
-    try:
-        evaluation = await evaluation_engine.run_evaluation(evaluation_id, scan_results, _now())
-    except Exception as exc:  # noqa: BLE001 — same guarantee for the evaluation step
-        return (
-            PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=f"evaluation_failed: {exc}"[:300]),
-            None,
-            scan_results,
+        return _PageAudit(
+            PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=exc.message),
+            unauditable_response=exc.response_info,
         )
+    except Exception as exc:  # noqa: BLE001 — one page's failure must not take down the whole crawl
+        return _PageAudit(PageEvaluationSummary(url=url, scan_id=scan_id, status="failed", error=str(exc)[:300]))
 
+    scan_service.register_completed_scan(scan_results)
+    evaluation = await evaluation_service.start_evaluation(scan_id)
+    error = evaluation.error
     summary = PageEvaluationSummary(
         url=url,
         scan_id=scan_id,
-        evaluation_id=evaluation_id,
+        evaluation_id=evaluation.evaluation_id,
         status=evaluation.status.value,
         overall_score=evaluation.overall_score,
         grade=evaluation.grade,
+        error=f"{error.code}: {error.message}"[:300] if error else None,
     )
-    return summary, evaluation, scan_results
+    completed_evaluation = evaluation if evaluation.status == EvaluationStatus.COMPLETED else None
+    return _PageAudit(summary, completed_evaluation, scan_results)
 
 
 def _aggregate_category_scores(evaluations: list[EvaluationResult]) -> dict[str, float]:
@@ -126,16 +134,23 @@ def _group_issues(
     return sitewide, page_specific
 
 
-def _detect_broken_internal_links(pages_with_scans: list[tuple[str, ScanResults]]) -> list[PageSpecificIssue]:
+def _detect_broken_internal_links(
+    pages_with_scans: list[tuple[str, ScanResults]],
+    unauditable_responses: Sequence[tuple[str, ResponseInfo]] = (),
+) -> list[PageSpecificIssue]:
     """A real check the single-page SEO analyzer explicitly marks unavailable (it has no way to
     know what another page returns) — now answerable because a multi-page crawl has actually
     visited some of those linked pages. Only claims a link is broken when the target was itself
     part of this crawl and returned a non-2xx status; a link to a page outside the crawl stays
     unverified (not flagged), since we have no evidence about it either way."""
-    status_by_url = {
-        normalize_url(scan.response.final_url or url): scan.response.status_code
-        for url, scan in pages_with_scans
-    }
+    responses = [(url, scan.response) for url, scan in pages_with_scans] + list(unauditable_responses)
+    status_by_url: dict[str, int] = {}
+    for url, response in responses:
+        if response.status_code is None:
+            continue
+        status_by_url[normalize_url(url)] = response.status_code
+        if response.final_url:
+            status_by_url[normalize_url(response.final_url)] = response.status_code
 
     issues: list[PageSpecificIssue] = []
     for page_url, scan in pages_with_scans:
@@ -172,7 +187,8 @@ async def start_website_evaluation(root_url: str, max_pages: int) -> WebsiteEval
     website_evaluation_id = uuid.uuid4().hex[:16]
     started_at = _now()
 
-    homepage_summary, homepage_evaluation, homepage_scan = await _scan_and_evaluate(root_url)
+    homepage = await _scan_and_evaluate(root_url)
+    homepage_summary, homepage_evaluation, homepage_scan = homepage.summary, homepage.evaluation, homepage.scan
     if homepage_evaluation is None or homepage_scan is None:
         result = WebsiteEvaluationResult(
             website_evaluation_id=website_evaluation_id,
@@ -196,15 +212,13 @@ async def start_website_evaluation(root_url: str, max_pages: int) -> WebsiteEval
     )
     additional_pages = discovered[1:]  # homepage already scanned above
 
-    other_results = await asyncio.gather(*[_scan_and_evaluate(url) for url in additional_pages])
-
-    all_summaries = [homepage_summary] + [s for s, _, _ in other_results]
-    all_evaluations_with_url: list[tuple[str, EvaluationResult]] = [(root_url, homepage_evaluation)] + [
-        (summary.url, evaluation) for summary, evaluation, _ in other_results if evaluation is not None
-    ]
+    page_audits = [homepage, *await asyncio.gather(*[_scan_and_evaluate(url) for url in additional_pages])]
+    all_summaries = [page.summary for page in page_audits]
+    all_evaluations_with_url = [(page.summary.url, page.evaluation) for page in page_audits if page.evaluation is not None]
     evaluations_only = [e for _, e in all_evaluations_with_url]
-    all_scans_with_url: list[tuple[str, ScanResults]] = [(root_url, homepage_scan)] + [
-        (summary.url, scan) for summary, _, scan in other_results if scan is not None
+    all_scans_with_url = [(page.summary.url, page.scan) for page in page_audits if page.scan is not None]
+    unauditable_responses = [
+        (page.summary.url, page.unauditable_response) for page in page_audits if page.unauditable_response is not None
     ]
 
     # Website-level overall score is the average of each page's own overall score (each of
@@ -216,7 +230,7 @@ async def start_website_evaluation(root_url: str, max_pages: int) -> WebsiteEval
 
     category_scores = _aggregate_category_scores(evaluations_only)
     sitewide_issues, page_specific_issues = _group_issues(all_evaluations_with_url)
-    page_specific_issues += _detect_broken_internal_links(all_scans_with_url)
+    page_specific_issues += _detect_broken_internal_links(all_scans_with_url, unauditable_responses)
 
     all_issues_ranked = sorted(
         [si for si in sitewide_issues] + [psi.issue for psi in page_specific_issues],

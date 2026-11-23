@@ -11,7 +11,7 @@ from models.scan_models import (
     StartScanResponse,
 )
 from security.url_validation import URLValidationError
-from services.scan_service import get_scan, start_scan, validate_url_for_api
+from services.scan_service import ScanCapacityError, get_scan, start_scan, validate_url_for_api
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
 
@@ -23,7 +23,10 @@ async def create_scan(payload: ScanRequest) -> StartScanResponse:
     except URLValidationError as exc:
         raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message}) from exc
 
-    record = start_scan(validated)
+    try:
+        record = start_scan(validated)
+    except ScanCapacityError as exc:
+        raise HTTPException(status_code=503, detail={"code": "scan_capacity_reached", "message": str(exc)}) from exc
     return StartScanResponse(scan_id=record.scan_id, status=record.status)
 
 

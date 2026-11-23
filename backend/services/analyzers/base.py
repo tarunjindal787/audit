@@ -111,6 +111,9 @@ class CategoryBuilder:
                 priority=priority,
                 estimated_effort=estimated_effort,
                 affected_url=resolved_url,
+                check_id=check_id,
+                affected_urls=[resolved_url],
+                evidence=evidence_with_check_id,
                 documentation_url=documentation_url,
             )
         )

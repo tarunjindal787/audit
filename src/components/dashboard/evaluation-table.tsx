@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { ChevronDown, ArrowRight } from "lucide-react";
 import { EVALUATION_CATEGORIES, TOTAL_WEIGHT } from "@/lib/categories";
 import { ScoreBar, GradeChip } from "./grade-chip";
 import { SeverityBadge } from "./severity-badge";
-import { useEvaluationData } from "./evaluation-data-provider";
+import { DashboardLink } from "./dashboard-link";
+import { useAuditData } from "./evaluation-data-provider";
 
 export function EvaluationTable() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const { data } = useEvaluationData();
+  const data = useAuditData();
 
   return (
     <div className="overflow-hidden rounded-lg border border-foreground/12 bg-popover">
@@ -24,7 +24,7 @@ export function EvaluationTable() {
 
       <div className="divide-y divide-border">
         {EVALUATION_CATEGORIES.map((category) => {
-          const score = data.scores[category.id] ?? 0;
+          const score = data.scores[category.id] ?? null;
           const analysis = data.getCategoryAnalysis(category.id);
           const expanded = expandedId === category.id;
           const topIssue = analysis.issues[0];
@@ -51,7 +51,7 @@ export function EvaluationTable() {
 
                 <span className="hidden items-center gap-3 sm:flex">
                   <ScoreBar score={score} className="w-28" />
-                  <span className="font-mono text-sm font-medium tabular-nums">{score}</span>
+                  <span className="font-mono text-sm font-medium tabular-nums">{score ?? "—"}</span>
                 </span>
 
                 <span className="hidden justify-end sm:flex">
@@ -64,7 +64,7 @@ export function EvaluationTable() {
 
                 <span className="col-span-2 flex items-center gap-3 sm:hidden">
                   <ScoreBar score={score} className="flex-1" />
-                  <span className="font-mono text-sm font-medium tabular-nums">{score}</span>
+                  <span className="font-mono text-sm font-medium tabular-nums">{score ?? "—"}</span>
                   <GradeChip score={score} />
                 </span>
               </button>
@@ -95,13 +95,13 @@ export function EvaluationTable() {
                     )}
                   </div>
 
-                  <Link
+                  <DashboardLink
                     href={`/dashboard/categories?id=${category.id}`}
                     className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-flag hover:text-flag/80"
                   >
                     View full category analysis
                     <ArrowRight className="size-3.5" />
-                  </Link>
+                  </DashboardLink>
                 </div>
               )}
             </div>

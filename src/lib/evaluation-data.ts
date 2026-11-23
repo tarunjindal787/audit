@@ -44,6 +44,9 @@ export interface AdaptedIssue extends CategoryIssue {
 
 export interface AdaptedRecommendation extends CategoryRecommendation {
   issueId?: string;
+  checkId?: string | null;
+  affectedUrls?: string[];
+  evidenceDetail?: Evidence | null;
   priority?: Priority;
   estimatedEffort?: Effort;
   affectedUrl?: string;
@@ -79,9 +82,9 @@ export interface FlatRecommendation extends AdaptedRecommendation {
 export interface EvaluationDataSource {
   isReal: boolean;
   websiteUrl: string;
-  overallScore: number;
+  overallScore: number | null;
   scoreCoveragePercent: number | null;
-  grade: string;
+  grade: string | null;
   auditStatus: string;
   summary: string;
   scores: CategoryScores;
@@ -144,9 +147,6 @@ export function adaptEvaluation(evaluation: BackendEvaluationResult): Evaluation
     if (result.score !== null) scores[categoryId as CategoryId] = result.score;
   }
 
-  const overallScore = evaluation.overall_score ?? 0;
-  const grade = evaluation.grade ?? getGradeInfo(overallScore).label;
-
   function severityForIssueId(categoryId: CategoryId, issueId: string | undefined): Severity {
     const result = evaluation.categories[categoryId];
     const issue = result?.issues.find((i) => i.issue_id === issueId);
@@ -185,6 +185,9 @@ export function adaptEvaluation(evaluation: BackendEvaluationResult): Evaluation
         how: rec.how_to_fix.join(" "),
         expectedImpact: rec.expected_benefit,
         issueId: rec.issue_id,
+        checkId: rec.check_id,
+        affectedUrls: rec.affected_urls?.length ? rec.affected_urls : [rec.affected_url],
+        evidenceDetail: rec.evidence,
         priority: rec.priority,
         estimatedEffort: rec.estimated_effort,
         affectedUrl: rec.affected_url,
@@ -225,12 +228,14 @@ export function adaptEvaluation(evaluation: BackendEvaluationResult): Evaluation
   return {
     isReal: true,
     websiteUrl: evaluation.submitted_url,
-    overallScore,
+    overallScore: evaluation.overall_score,
     scoreCoveragePercent: evaluation.score_coverage_percent,
-    grade,
+    grade: evaluation.grade,
     auditStatus: evaluation.status === "completed" ? "Completed" : "Failed",
     summary:
-      evaluation.score_coverage_percent !== null && evaluation.score_coverage_percent < 100
+      evaluation.overall_score === null
+        ? "There was not enough evidence to score this audit."
+        : evaluation.score_coverage_percent !== null && evaluation.score_coverage_percent < 100
         ? `Based on ${evaluation.score_coverage_percent}% of the full rubric — some categories had no automatable evidence available for this scan.`
         : "A complete, evidence-based evaluation across all 12 weighted categories.",
     scores,

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from config import settings
 from models.scan_models import LighthouseCategoryScores, LighthouseMetrics, LighthouseRun, MetricResult
+from security.url_validation import URLValidationError, validate_public_url
 
 _UNAVAILABLE_METRIC = MetricResult(available=False, reason="lighthouse_unavailable")
 _UNAVAILABLE_SCORES = LighthouseCategoryScores(
@@ -65,6 +66,14 @@ async def run_lighthouse(url: str, form_factor: str = "desktop") -> LighthouseRu
     npx_path = _resolve_npx()
     if not npx_path:
         return _unavailable(form_factor, "lighthouse_cli_not_found")
+
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(validate_public_url, url),
+            timeout=settings.navigation_timeout_ms / 1000,
+        )
+    except (URLValidationError, asyncio.TimeoutError):
+        return _unavailable(form_factor, "lighthouse_target_unavailable")
 
     report_path = settings.lighthouse_dir / f"{uuid.uuid4().hex}-{form_factor}.json"
 

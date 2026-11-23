@@ -1,11 +1,9 @@
-# WebRate AI — Scanner Backend (Phase 2)
+# WebRate AI Scanner and Evaluation Backend
 
-A FastAPI service that performs **real, passive** website scanning: it launches a real
-Chromium browser via Playwright, captures desktop and mobile screenshots, runs Lighthouse,
-and extracts SEO/content/technical data from the live page. It does **not** compute the
-12-category evaluation scores — that scoring engine is a later phase. This phase is raw data
-collection only, and every field that couldn't genuinely be collected comes back
-`available: false` with a `reason`, never a fabricated number.
+FastAPI runs passive website scans with Playwright and Chromium, captures desktop and mobile
+screenshots, extracts page evidence, and optionally runs Lighthouse. The evaluation API scores
+that evidence across 12 categories and returns recommendations. The whole-site API evaluates
+multiple pages and aggregates their results. Unavailable metrics report a reason.
 
 ## Architecture
 
@@ -44,6 +42,14 @@ handed back to the frontend.
 | `POST` | `/api/scans` | Validates the URL and starts a scan. `{"url": "https://example.com"}` → `{"scan_id": "...", "status": "queued"}` (202) |
 | `GET` | `/api/scans/{scan_id}/status` | `{"scan_id", "status", "progress" (0-100), "current_stage", "error"}` |
 | `GET` | `/api/scans/{scan_id}/results` | Full raw results once `status == "completed"`; 409 while still running, returns the error object if `status == "failed"` |
+| `POST` | `/api/evaluate` | Scores a completed scan identified by `scan_id` |
+| `GET` | `/api/evaluation/{evaluation_id}` | Evaluation details, with separate `/categories`, `/issues`, and `/recommendations` endpoints |
+| `POST` | `/api/website/evaluate` | Evaluates up to 15 pages and returns an aggregate with page-level IDs |
+| `GET` | `/api/website/evaluate/{website_evaluation_id}` | Retrieves a saved whole-site evaluation |
+| `GET` | `/api/benchmark/latest` | Reads the most recent saved benchmark report |
+
+Both scan submission endpoints return `503 scan_capacity_reached` when the worker's active and
+waiting jobs reach `MAX_PENDING_SCAN_JOBS`.
 
 ### Example: a completed scan's results (abridged)
 
@@ -85,14 +91,19 @@ cp .env.example .env
 # p = sync_playwright().start(); print(p.chromium.executable_path)"` prints, so Lighthouse reuses
 # the same browser instead of trying to find or download its own.
 
-uvicorn main:app --reload --port 8000
+uvicorn main:app --port 8787
 ```
 
 Lighthouse also needs Node.js + `npx` on PATH (it's invoked as a subprocess) — if neither is
 found, Lighthouse results come back `available: false, reason: "lighthouse_cli_not_found"`
 rather than the scan failing outright; everything else still works.
 
-Then point the frontend at it: in `siteplus/.env.local`, set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` (or whatever port you ran it on — this repo's own dev setup used 8787 to avoid a port clash).
+Copy the root `.env.local.example` to `.env.local` to point the frontend at
+`http://127.0.0.1:8787`. Update `NEXT_PUBLIC_API_URL` if you use another port.
+
+On Windows, the command above uses the event loop Playwright needs to start its browser
+process. Uvicorn's `--reload` mode selects an event loop that cannot launch it. Restart the
+backend after code changes.
 
 ## Deployment (Render or any container host)
 
@@ -113,32 +124,20 @@ docker run -p 8000:8000 webrate-ai-scanner
    (no Docker available here) — verify the build once on a machine or CI that has it before
    relying on it for a real deploy. See "Known limitations" below.
 
-## Security measures (SSRF / DNS-rebinding defense)
+## Scanner network controls
 
-`security/url_validation.py` is the single gate every URL passes through:
+- Submitted URLs must use HTTP(S). The validator checks all DNS answers and rejects
+  non-public addresses. Playwright also validates intercepted document requests.
+- The robots and sitemap probe stays on the final page's origin, validates each request and
+  redirect, and connects to a validated IP while preserving the HTTP host and TLS identity.
+  Response reads, redirects, and request time are bounded.
+- Browser navigation uses `navigation_timeout_ms`. The main document size check limits the
+  body passed to extraction. Whole-page traffic also includes subresources.
 
-- Only `http`/`https` schemes accepted.
-- `localhost` and `*.localhost` explicitly blocked by name (defends against the hostname
-  resolving differently than expected).
-- DNS is resolved and **every** returned address is checked against private, loopback,
-  link-local, reserved, multicast, and unspecified ranges (Python's `ipaddress` module) —
-  catches a hostname that resolves to multiple IPs, some public, some not.
-- The same hostname check runs again inside the browser via Playwright route interception on
-  every main-frame document request — this is what catches a redirect to an internal address
-  *after* the initial URL already passed validation, including the cloud metadata address
-  (`169.254.169.254`) and IPv6 loopback (`::1`).
-- Main document response size is capped (`max_response_body_bytes`) before any content is
-  extracted.
-- Every navigation has a hard timeout (`navigation_timeout_ms`).
-- No active probing of any kind — this only observes what the target willingly serves when
-  loaded normally, the same as a real visitor's browser would.
-
-**Residual, honestly-stated risk:** this validates DNS resolution *before* each navigation, not
-the live TCP connection's actual peer address. A sufficiently time-boxed DNS-rebinding attack
-(the DNS record changing between the check and Chromium's own connect) is a known, hard-to-fully
-close gap for any scanner built on a full browser engine rather than a hand-rolled HTTP client
-with IP pinning. This closes the common cases without claiming to be a formally proven SSRF-proof
-system.
+Chromium resolves its own connections and can follow redirects or load subresources outside
+the intercepted document checks. Lighthouse validates its starting URL and then launches a
+separate browser. Deploy browser workers
+with network-level outbound restrictions to block connections to private infrastructure.
 
 ## Tests performed (manual, against this running instance)
 
@@ -200,8 +199,9 @@ deterministic rule-based checks — see `services/confidence_engine.py`'s source
   backend needs both language runtimes; the Dockerfile installs Node explicitly for this
   reason. A plain `pip install`-only deployment (no Docker, no Node) will run the browser scan
   fine but Lighthouse will come back `unavailable`.
-- **No rate limiting / queueing beyond a concurrency semaphore** (`max_concurrent_scans`) —
-  fine for a demo; a public-facing deployment would want per-IP rate limiting.
+- **Capacity is per worker.** `MAX_CONCURRENT_SCANS` limits active page scans and
+  `MAX_PENDING_SCAN_JOBS` limits the combined active and waiting scan jobs. Public deployments
+  can add per-caller rate limiting at the ingress.
 - **Main-document response size is capped, but total page weight (all subresources) isn't** —
   a page with huge subresources could still take a while to fully load within the navigation
   timeout.

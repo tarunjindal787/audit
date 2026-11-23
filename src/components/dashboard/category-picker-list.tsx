@@ -1,21 +1,21 @@
 "use client";
 
-import Link from "next/link";
 import { EVALUATION_CATEGORIES, type CategoryId } from "@/lib/categories";
 import { getGradeInfo } from "@/lib/scoring";
-import { useEvaluationData } from "./evaluation-data-provider";
+import { DashboardLink } from "./dashboard-link";
+import { useAuditData } from "./evaluation-data-provider";
 
 export function CategoryPickerList({ selectedId }: { selectedId: CategoryId }) {
-  const { data } = useEvaluationData();
+  const data = useAuditData();
   return (
     <nav className="overflow-hidden rounded-lg border border-foreground/12 bg-popover">
       {EVALUATION_CATEGORIES.map((category) => {
-        const score = data.scores[category.id] ?? 0;
-        const grade = getGradeInfo(score);
+        const score = data.scores[category.id];
+        const grade = score === undefined ? null : getGradeInfo(score);
         const active = category.id === selectedId;
         const Icon = category.icon;
         return (
-          <Link
+          <DashboardLink
             key={category.id}
             href={`/dashboard/categories?id=${category.id}`}
             className={`flex items-center justify-between gap-3 border-b border-border px-4 py-3.5 text-sm transition-colors last:border-b-0 ${
@@ -32,10 +32,10 @@ export function CategoryPickerList({ selectedId }: { selectedId: CategoryId }) {
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">{score}</span>
-              <span className={`size-1.5 rounded-full ${grade.bgClass}`} aria-label={grade.label} />
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">{score ?? "—"}</span>
+              <span className={`size-1.5 rounded-full ${grade?.bgClass ?? "bg-border"}`} aria-label={grade?.label ?? "Unscored"} />
             </span>
-          </Link>
+          </DashboardLink>
         );
       })}
     </nav>

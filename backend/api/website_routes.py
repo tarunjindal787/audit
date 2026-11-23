@@ -25,7 +25,12 @@ async def evaluate_website(request: WebsiteEvaluationRequest) -> WebsiteEvaluati
         raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message}) from exc
 
     try:
-        return await website_evaluation_service.start_website_evaluation(validated.url, request.max_pages)
+        job = scan_service.start_scan_job(
+            lambda: website_evaluation_service.start_website_evaluation(validated.url, request.max_pages)
+        )
+        return await job
+    except scan_service.ScanCapacityError as exc:
+        raise HTTPException(status_code=503, detail={"code": "scan_capacity_reached", "message": str(exc)}) from exc
     except Exception as exc:  # noqa: BLE001 — last-resort guard; the service already catches per-page failures
         logger.exception("Unexpected error evaluating website url=%s", request.url)
         raise HTTPException(status_code=500, detail={"code": "unexpected_error", "message": str(exc)[:500]}) from exc

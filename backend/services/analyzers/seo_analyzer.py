@@ -313,10 +313,12 @@ def _check_robots_sitemap(b: CategoryBuilder, scan: ScanResults) -> None:
     if extras is None or not extras.robots_sitemap.available:
         reason = "scan_predates_phase3_evidence_capture" if extras is None else (extras.robots_sitemap.reason or "probe_unavailable")
         b.unavailable("robots_txt_present", "robots.txt present", reason)
+        b.unavailable("robots_txt_not_disallow_all", "robots.txt does not block all crawling", reason)
         b.unavailable("sitemap_present", "Sitemap declared or reachable", reason)
         return
 
     rs = extras.robots_sitemap
+    missing_statuses = (404, 410)
     if rs.robots_txt_present:
         b.passed("robots_txt_present", "robots.txt present", detail=f"HTTP {rs.robots_txt_status}")
         if rs.robots_txt_disallow_all:
@@ -335,7 +337,7 @@ def _check_robots_sitemap(b: CategoryBuilder, scan: ScanResults) -> None:
             )
         else:
             b.passed("robots_txt_not_disallow_all", "robots.txt does not block all crawling")
-    else:
+    elif rs.robots_txt_status in missing_statuses:
         b.failed(
             "robots_txt_present", "robots.txt present",
             title="No robots.txt found",
@@ -350,9 +352,26 @@ def _check_robots_sitemap(b: CategoryBuilder, scan: ScanResults) -> None:
             evidence=Evidence(selector="/robots.txt", observed_value=rs.robots_txt_status),
         )
         b.unavailable("robots_txt_not_disallow_all", "robots.txt does not block all crawling", "robots_txt_not_present")
+    else:
+        reason = _probe_failure_reason("robots.txt", rs.robots_txt_status)
+        b.unavailable("robots_txt_present", "robots.txt present", reason)
+        b.unavailable("robots_txt_not_disallow_all", "robots.txt does not block all crawling", reason)
 
-    if rs.sitemap_xml_present or rs.sitemap_declared_in_robots:
-        b.passed("sitemap_present", "Sitemap declared or reachable", detail="sitemap.xml reachable or declared in robots.txt")
+    if rs.sitemap_xml_present:
+        b.passed("sitemap_present", "Sitemap declared or reachable", detail="Sitemap returned HTTP 200")
+    elif rs.sitemap_xml_status not in missing_statuses:
+        reason = _probe_failure_reason("Sitemap", rs.sitemap_xml_status)
+        b.unavailable("sitemap_present", "Sitemap declared or reachable", reason)
+    elif rs.sitemap_declared_in_robots:
+        b.passed(
+            "sitemap_present", "Sitemap declared or reachable",
+            detail=f"Sitemap declared in robots.txt. The probed URL returned HTTP {rs.sitemap_xml_status}.",
+        )
+    elif not rs.robots_txt_present and rs.robots_txt_status not in missing_statuses:
+        b.unavailable(
+            "sitemap_present", "Sitemap declared or reachable",
+            f"The default sitemap returned HTTP {rs.sitemap_xml_status}. A sitemap declaration in robots.txt could not be checked.",
+        )
     else:
         b.failed(
             "sitemap_present", "Sitemap declared or reachable",
@@ -367,6 +386,12 @@ def _check_robots_sitemap(b: CategoryBuilder, scan: ScanResults) -> None:
             estimated_effort=Effort.MEDIUM,
             evidence=Evidence(selector="/sitemap.xml", observed_value=rs.sitemap_xml_status),
         )
+
+
+def _probe_failure_reason(resource: str, status: int | None) -> str:
+    if status is None:
+        return f"{resource} probe failed before a response was available."
+    return f"{resource} could not be verified (HTTP {status})."
 
 
 def _check_structured_data(b: CategoryBuilder, seo) -> None:

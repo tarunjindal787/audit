@@ -3,7 +3,7 @@
 import { Bar, BarChart, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip } from "recharts";
 import { EVALUATION_CATEGORIES } from "@/lib/categories";
 import { getGradeInfo } from "@/lib/scoring";
-import { useEvaluationData } from "./evaluation-data-provider";
+import { useAuditData } from "./evaluation-data-provider";
 
 const TAG_COLOR: Record<string, string> = {
   pass: "var(--pass)",
@@ -12,13 +12,16 @@ const TAG_COLOR: Record<string, string> = {
 };
 
 export function ScoreDistributionChart() {
-  const { data: evaluationData } = useEvaluationData();
+  const evaluationData = useAuditData();
 
-  const data = EVALUATION_CATEGORIES.map((category) => ({
-    name: category.shortName,
-    score: evaluationData.scores[category.id] ?? 0,
-    tag: getGradeInfo(evaluationData.scores[category.id] ?? 0).tag,
-  })).sort((a, b) => b.score - a.score);
+  const data = EVALUATION_CATEGORIES.map((category) => {
+    const score = evaluationData.scores[category.id] ?? null;
+    return {
+      name: score === null ? `${category.shortName} (—)` : category.shortName,
+      score,
+      tag: score === null ? null : getGradeInfo(score).tag,
+    };
+  }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
   return (
     <div className="h-[420px] w-full">
@@ -46,7 +49,7 @@ export function ScoreDistributionChart() {
           />
           <Bar dataKey="score" radius={[0, 3, 3, 0]} maxBarSize={14}>
             {data.map((entry) => (
-              <Cell key={entry.name} fill={TAG_COLOR[entry.tag]} />
+              <Cell key={entry.name} fill={entry.tag ? TAG_COLOR[entry.tag] : "var(--muted-foreground)"} />
             ))}
           </Bar>
         </BarChart>

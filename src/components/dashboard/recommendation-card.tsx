@@ -1,8 +1,9 @@
-import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { DashboardLink } from "./dashboard-link";
+import { EvidenceDetails } from "./evidence-details";
 import { SeverityBadge } from "./severity-badge";
 import type { Severity } from "@/data/demo-results";
-import type { Priority, Effort } from "@/lib/evaluation-api";
+import type { Priority, Effort, Evidence } from "@/lib/evaluation-api";
 
 interface RecommendationCardProps {
   categoryId: string;
@@ -14,6 +15,9 @@ interface RecommendationCardProps {
   topSeverity: Severity;
   priority?: Priority;
   estimatedEffort?: Effort;
+  checkId?: string | null;
+  affectedUrls?: string[];
+  evidence?: Evidence | null;
   expanded?: boolean;
 }
 
@@ -27,6 +31,9 @@ export function RecommendationCard({
   topSeverity,
   priority,
   estimatedEffort,
+  checkId,
+  affectedUrls,
+  evidence,
   expanded = false,
 }: RecommendationCardProps) {
   return (
@@ -40,12 +47,12 @@ export function RecommendationCard({
                 {priority}
               </span>
             )}
-            <Link
+            <DashboardLink
               href={`/dashboard/categories?id=${categoryId}`}
               className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground hover:text-flag"
             >
               {categoryName}
-            </Link>
+            </DashboardLink>
             {estimatedEffort && (
               <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                 {estimatedEffort} effort
@@ -75,13 +82,15 @@ export function RecommendationCard({
         <p className="mt-1.5 text-sm text-muted-foreground">{why}</p>
       )}
 
-      <Link
+      <EvidenceDetails checkId={checkId} affectedUrls={affectedUrls} evidence={evidence} />
+
+      <DashboardLink
         href={`/dashboard/categories?id=${categoryId}`}
         className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-flag hover:text-flag/80"
       >
         View category
         <ArrowRight className="size-3.5" />
-      </Link>
+      </DashboardLink>
     </div>
   );
 }

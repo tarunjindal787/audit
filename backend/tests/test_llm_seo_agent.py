@@ -106,3 +106,31 @@ async def test_evaluation_engine_merges_llm_checks_into_seo_category():
     assert any(c.check_id == "llm:title_quality" for c in seo.checks)
     # rule-based SEO checks must still be present too — the agent is additive, not a replacement
     assert any(c.check_id == "title_present" for c in seo.checks)
+
+
+async def test_each_recommendation_keeps_its_issue_link_and_evidence():
+    from services import evaluation_engine
+    from services.recommendation_engine import collect_recommendations
+
+    scan = make_scan_results(title="Shop")
+    finding = {
+        "title_quality": {"verdict": "needs_improvement", "explanation": "Too generic."},
+        "content_relevance": {"verdict": "good", "explanation": "Fine."},
+        "keyword_coverage": {"verdict": "good", "explanation": "Fine.", "missing_topics": []},
+    }
+    with patch("config.settings.openai_api_key", "sk-test"), \
+         patch("services.llm_seo_agent._call_openai", new_callable=AsyncMock, return_value=finding):
+        evaluation = await evaluation_engine.run_evaluation("eval-x", scan, "2026-01-01T00:00:00+00:00")
+
+    issues = {issue.issue_id: issue for category in evaluation.categories.values() for issue in category.issues}
+    recommendations = collect_recommendations(evaluation.categories)
+    assert len(recommendations) == sum(len(category.issues) for category in evaluation.categories.values())
+    assert {rec.issue_id for rec in recommendations} == issues.keys()
+    seo_checks = {rec.check_id for rec in recommendations if rec.category == "seo"}
+    assert {"title_length", "llm:title_quality"} <= seo_checks
+
+    for rec in recommendations:
+        issue = issues[rec.issue_id]
+        assert rec.check_id == issue.evidence.extra["check_id"]
+        assert rec.affected_urls == [issue.affected_url]
+        assert rec.evidence == issue.evidence

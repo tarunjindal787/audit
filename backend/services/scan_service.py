@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Any, TypeVar
 
 from config import settings
 from models.scan_models import (
@@ -52,22 +53,58 @@ class ScanRecord:
 
 _scans: dict[str, ScanRecord] = {}
 _semaphore = asyncio.Semaphore(settings.max_concurrent_scans)
+_scan_jobs: set[asyncio.Task[Any]] = set()
+_JobResult = TypeVar("_JobResult")
+
+
+class ScanCapacityError(Exception):
+    pass
+
+
+def start_scan_job(run: Callable[[], Coroutine[Any, Any, _JobResult]]) -> asyncio.Task[_JobResult]:
+    """Admit a single-page or whole-site job, holding its slot until it finishes."""
+    if len(_scan_jobs) >= settings.max_pending_scan_jobs:
+        raise ScanCapacityError("The scanner is busy. Please try again shortly.")
+
+    task = asyncio.create_task(run())
+    _scan_jobs.add(task)
+    task.add_done_callback(_scan_jobs.discard)
+    return task
 
 
 def get_scan(scan_id: str) -> ScanRecord | None:
     return _scans.get(scan_id)
 
 
+def register_completed_scan(results: ScanResults) -> None:
+    """Expose a crawl's completed page scan through the standard scan routes."""
+    _scans[results.scan_id] = ScanRecord(
+        scan_id=results.scan_id,
+        submitted_url=results.submitted_url,
+        status=ScanStatus.COMPLETED,
+        progress=100,
+        current_stage="Completed",
+        results=results,
+        started_at=results.started_at,
+        completed_at=results.completed_at,
+    )
+
+
 async def validate_url_for_api(raw_url: str) -> ValidatedTarget:
     """Runs the (blocking, DNS-resolving) validator off the event loop. Raises URLValidationError."""
-    return await asyncio.to_thread(validate_public_url, raw_url)
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(validate_public_url, raw_url), timeout=settings.navigation_timeout_ms / 1000
+        )
+    except asyncio.TimeoutError as exc:
+        raise URLValidationError("The website's hostname took too long to resolve.", "dns_resolution_timeout") from exc
 
 
 def start_scan(validated: ValidatedTarget) -> ScanRecord:
     scan_id = uuid.uuid4().hex[:16]
     record = ScanRecord(scan_id=scan_id, submitted_url=validated.url)
+    start_scan_job(lambda: _run_pipeline(record, validated.url))
     _scans[scan_id] = record
-    asyncio.create_task(_run_pipeline(record, validated.url))
     return record
 
 
@@ -80,6 +117,7 @@ def _set_stage(record: ScanRecord, key: str) -> None:
 
 def _fail(record: ScanRecord, code: str, message: str) -> None:
     record.status = ScanStatus.FAILED
+    record.current_stage = "Scan failed"
     record.error = ScanError(code=code, message=message)
     record.completed_at = _now()
 

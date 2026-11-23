@@ -4,7 +4,9 @@
  * deployed yet (every call below fails fast and clearly in that case, rather than hanging).
  */
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+const configuredBaseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+export const API_BASE_URL = configuredBaseUrl ? configuredBaseUrl.replace(/\/+$/, "") : null;
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export type ScanStatusValue = "queued" | "running" | "completed" | "failed";
 
@@ -36,10 +38,13 @@ export class ScanApiError extends Error {
 }
 
 function requireBaseUrl(): string {
-  if (!API_BASE_URL) {
-    throw new ScanApiError("backend_not_configured", "The scanning backend isn't configured for this environment.");
+  if (API_BASE_URL === null) {
+    throw new ScanApiError(
+      "backend_not_configured",
+      "Set NEXT_PUBLIC_API_URL in .env.local to the FastAPI server URL and restart the frontend, then retry.",
+    );
   }
-  return API_BASE_URL.replace(/\/$/, "");
+  return API_BASE_URL;
 }
 
 async function parseErrorBody(res: Response): Promise<ScanErrorBody> {
@@ -61,9 +66,10 @@ export async function startScan(url: string): Promise<StartScanResponse> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
-    throw new ScanApiError("backend_unreachable", "Could not reach the scanning backend. Is it running?");
+    throw new ScanApiError("backend_unreachable", "Could not reach the scanning backend. Make sure the FastAPI server is running, then retry.");
   }
   if (!res.ok) {
     const err = await parseErrorBody(res);
@@ -76,7 +82,10 @@ export async function getScanStatus(scanId: string): Promise<ScanStatusResponse>
   const base = requireBaseUrl();
   let res: Response;
   try {
-    res = await fetch(`${base}/api/scans/${scanId}/status`, { cache: "no-store" });
+    res = await fetch(`${base}/api/scans/${encodeURIComponent(scanId)}/status`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   } catch {
     throw new ScanApiError("backend_unreachable", "Lost contact with the scanning backend.");
   }
@@ -88,12 +97,10 @@ export async function getScanStatus(scanId: string): Promise<ScanStatusResponse>
 }
 
 export function isBackendConfigured(): boolean {
-  return Boolean(API_BASE_URL);
+  return API_BASE_URL !== null;
 }
 
-// Loosely typed on purpose — this mirrors the backend's raw, exploratory output (Phase 2:
-// real data collection only, no scoring engine yet). Fields are read defensively wherever
-// this is displayed rather than assumed present.
+// The raw evidence payload is read defensively by the Raw Scan view.
 export interface ScanResultsPayload {
   scan_id: string;
   status: ScanStatusValue;
@@ -105,11 +112,14 @@ export async function getScanResults(scanId: string): Promise<ScanResultsPayload
   const base = requireBaseUrl();
   let res: Response;
   try {
-    res = await fetch(`${base}/api/scans/${scanId}/results`, { cache: "no-store" });
+    res = await fetch(`${base}/api/scans/${encodeURIComponent(scanId)}/results`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   } catch {
     throw new ScanApiError("backend_unreachable", "Could not reach the scanning backend.");
   }
-  if (!res.ok && res.status !== 409) {
+  if (!res.ok) {
     const err = await parseErrorBody(res);
     throw new ScanApiError(err.code, err.message);
   }
@@ -117,6 +127,6 @@ export async function getScanResults(scanId: string): Promise<ScanResultsPayload
 }
 
 export function screenshotSrc(url: string | null | undefined): string | null {
-  if (!url || !API_BASE_URL) return null;
-  return `${API_BASE_URL.replace(/\/$/, "")}${url}`;
+  if (!url || API_BASE_URL === null) return null;
+  return `${API_BASE_URL}${url}`;
 }

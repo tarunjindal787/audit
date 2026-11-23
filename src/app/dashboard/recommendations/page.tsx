@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { RecommendationCard } from "@/components/dashboard/recommendation-card";
-import { useEvaluationData } from "@/components/dashboard/evaluation-data-provider";
+import { useAuditData } from "@/components/dashboard/evaluation-data-provider";
 import type { RecommendationBucket } from "@/lib/evaluation-api";
 
 const BUCKET_TABS: { id: RecommendationBucket | "all"; label: string }[] = [
@@ -13,7 +13,7 @@ const BUCKET_TABS: { id: RecommendationBucket | "all"; label: string }[] = [
 ];
 
 export default function RecommendationsPage() {
-  const { data } = useEvaluationData();
+  const data = useAuditData();
   const [activeBucket, setActiveBucket] = useState<RecommendationBucket | "all">("all");
   const allRecommendations = data.getAllRecommendationsRanked();
   const hasBucketData = data.isReal && allRecommendations.some((r) => r.bucket);
@@ -73,6 +73,9 @@ export default function RecommendationsPage() {
               topSeverity={rec.topSeverity}
               priority={rec.priority}
               estimatedEffort={rec.estimatedEffort}
+              checkId={rec.checkId}
+              affectedUrls={rec.affectedUrls}
+              evidence={rec.evidenceDetail}
               expanded
             />
           ))}
