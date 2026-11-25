@@ -23,7 +23,7 @@ AuditUrl = Annotated[str, Field(min_length=1, max_length=2048)]
 
 class AuditOptions(BaseModel):
     mode: AuditMode = "single"
-    max_pages: int = Field(default=15, ge=1, le=15)
+    max_pages: int = Field(default=150, ge=1, le=150)
 
 
 class AuditRequest(AuditOptions):

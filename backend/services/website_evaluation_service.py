@@ -290,7 +290,7 @@ async def _crawl_discovered_pages(
 
 
 async def start_website_evaluation(root_url: str, max_pages: int, audit_id: str | None = None) -> WebsiteEvaluationResult:
-    max_pages = min(max(max_pages, 1), 15)
+    max_pages = min(max(max_pages, 1), 150)
     website_evaluation_id = uuid.uuid4().hex[:16]
     started_at = _now()
     legacy = audit_id is None

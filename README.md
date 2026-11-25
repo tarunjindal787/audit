@@ -189,8 +189,9 @@ Frontend: `npx tsc --noEmit`, `npx eslint src/`, `npm run build`.
 
 ## Saved site audits
 
-The submission form offers a single-page audit or a same-host crawl of up to 15 pages.
-Adding a competitor runs a second audit with the same mode. The dashboard shows crawl
+The submission form always runs a same-host crawl of the full site (every discovered page,
+up to the crawler's 150-page safety ceiling). Adding a competitor runs a second audit with
+the same scope. The dashboard shows crawl
 coverage, page-level evidence, comparison deltas, and copyable fixes tied to findings.
 GEO readiness has its own score and version alongside the existing 12-category score.
 

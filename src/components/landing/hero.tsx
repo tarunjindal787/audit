@@ -13,7 +13,11 @@ import { storeSubmittedUrl } from "@/lib/site-url-storage";
 import { DEMO_AUDIT, getDemoCategoryResult } from "@/lib/demo-audit";
 import { getCategoryById } from "@/lib/categories";
 import { getGradeInfo } from "@/lib/scoring";
-import { createAudit, createComparison, type AuditMode } from "@/lib/platform-api";
+import { createAudit, createComparison } from "@/lib/platform-api";
+
+/** Every audit crawls the complete site (every discovered page, up to the backend's safety
+ * ceiling) — there is no single-page option, so this is never sent as user input. */
+const FULL_SITE_MAX_PAGES = 150;
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -27,10 +31,6 @@ const fadeUp = {
 };
 
 const PREVIEW_CATEGORY_IDS = ["performance", "seo", "accessibility"] as const;
-const AUDIT_SCOPES = [
-  { value: "single", label: "Single Page", description: "Audit the URL entered" },
-  { value: "crawl", label: "Site Crawl", description: "Up to 15 pages" },
-] as const;
 const FIELD_LABEL = "font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground";
 const URL_INPUT = "h-12 border-foreground/20 bg-popover px-3.5 text-base";
 
@@ -41,7 +41,6 @@ export function Hero() {
   const websiteInput = useRef<HTMLInputElement>(null);
   const competitorInput = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState("");
-  const [mode, setMode] = useState<AuditMode>("single");
   const [competitor, setCompetitor] = useState("");
   const [error, setError] = useState<FormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -74,10 +73,10 @@ export function Hero() {
     setSubmitting(true);
     try {
       if (rival) {
-        const comparison = await createComparison(result.normalizedUrl, rival.normalizedUrl, mode);
+        const comparison = await createComparison(result.normalizedUrl, rival.normalizedUrl, "crawl", FULL_SITE_MAX_PAGES);
         startTransition(() => router.push("/scanning?comparison=" + encodeURIComponent(comparison.comparison_id)));
       } else {
-        const audit = await createAudit(result.normalizedUrl, mode);
+        const audit = await createAudit(result.normalizedUrl, "crawl", FULL_SITE_MAX_PAGES);
         startTransition(() => router.push("/scanning?audit=" + encodeURIComponent(audit.audit_id)));
       }
       storeSubmittedUrl(result.normalizedUrl);
@@ -151,32 +150,6 @@ export function Hero() {
                 <p id="hero-url-error" role="alert" className="text-sm leading-snug text-critical">{error.message}</p>
               )}
             </div>
-            <fieldset className="min-w-0" disabled={busy}>
-              <legend className={`mb-2 ${FIELD_LABEL}`}>Audit scope</legend>
-              <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                {AUDIT_SCOPES.map(({ value, label, description }) => (
-                  <label key={value} className="relative grid min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
-                    <input
-                      type="radio"
-                      name="audit-scope"
-                      value={value}
-                      className="peer absolute start-3 top-4 size-4 accent-flag"
-                      checked={mode === value}
-                      aria-labelledby={`audit-scope-${value}-label`}
-                      aria-describedby={`audit-scope-${value}-hint`}
-                      onChange={() => {
-                        setMode(value);
-                        if (error?.field === "submission") setError(null);
-                      }}
-                    />
-                    <span className="grid content-start gap-0.5 rounded-lg border border-border bg-popover py-3 ps-9 pe-2 transition-colors peer-checked:border-flag/50 peer-checked:bg-flag/8 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2">
-                      <span id={`audit-scope-${value}-label`} className="text-sm font-medium text-foreground">{label}</span>
-                      <span id={`audit-scope-${value}-hint`} className="text-xs leading-snug text-muted-foreground">{description}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
             <div className="grid gap-2">
               <label htmlFor="competitor-url" className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className={FIELD_LABEL}>Competitor URL</span>
