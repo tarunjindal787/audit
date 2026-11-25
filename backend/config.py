@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     cors_allow_origins: list[str] = [
         "http://localhost:3000",
         "https://siteplus-three.vercel.app",
+        "https://seo-checker-jobgen.onrender.com",
     ]
     cors_allow_origin_regex: str = r"^https://siteplus-.*\.vercel\.app$"
 
