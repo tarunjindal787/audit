@@ -16,8 +16,9 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "https://siteplus-three.vercel.app",
         "https://seo-checker-jobgen.onrender.com",
+        "https://audit-azure-mu.vercel.app",
     ]
-    cors_allow_origin_regex: str = r"^https://siteplus-.*\.vercel\.app$"
+    cors_allow_origin_regex: str = r"^https://(siteplus|audit)-.*\.vercel\.app$"
 
     # Scan limits — bound every external call so one hostile or broken target can't hang a
     # worker indefinitely or exhaust disk/memory.
