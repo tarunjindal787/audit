@@ -20,8 +20,8 @@ RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-l
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-llm.txt .
+RUN pip install --no-cache-dir -r requirements-llm.txt
 
 COPY . .
 RUN mkdir -p storage/screenshots storage/lighthouse
