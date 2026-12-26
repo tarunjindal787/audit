@@ -23,12 +23,16 @@ class Settings(BaseSettings):
     # Scan limits — bound every external call so one hostile or broken target can't hang a
     # worker indefinitely or exhaust disk/memory.
     dns_resolution_timeout_s: PositiveFloat = 8.0
-    navigation_timeout_ms: PositiveInt = 45_000
+    # Raised from 45s: Render's free-tier shared CPU was timing out real homepage navigations
+    # (e.g. jobgen.ai) well before the page's HTML actually settled — the same shared-CPU
+    # slowness already documented below for Lighthouse (which needs 90s+ there) applies to
+    # plain Chromium navigation too.
+    navigation_timeout_ms: PositiveInt = 90_000
     screenshot_timeout_ms: PositiveInt = 6_000
     browser_diagnostic_timeout_s: PositiveFloat = 6.0
     mobile_capture_timeout_s: PositiveFloat = 35.0
-    scan_timeout_s: PositiveFloat = 150.0
-    crawl_timeout_s: PositiveFloat = 240.0
+    scan_timeout_s: PositiveFloat = 220.0
+    crawl_timeout_s: PositiveFloat = 400.0
     # Generous on purpose: verified live on Render's free tier that a real Lighthouse run can
     # take well over 90s under its shared, limited CPU (90s timed out there; the browser scan
     # itself — screenshots, extraction — completed fine in the same window). This still fails
