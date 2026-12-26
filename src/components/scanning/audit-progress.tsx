@@ -50,10 +50,15 @@ export function AuditProgress({ id, comparison = false }: { id: string; comparis
         }
       } catch (error) {
         if (cancelled) return;
-        if (isTransientAuditError(error) && failures < 3) {
+        // Render's free tier spins the backend down after ~15 minutes idle; the first
+        // request on wake-up can take 20-50s+ before the container responds, during which
+        // requests fail as unreachable (no CORS headers on Render's own cold-start error
+        // page, so the browser surfaces it as a network failure). 3 retries over ~9s wasn't
+        // enough to ride that out - this budget (capped backoff) covers ~90s instead.
+        if (isTransientAuditError(error) && failures < 20) {
           failures += 1;
           setReconnecting(true);
-          timer = setTimeout(poll, 1500 * failures);
+          timer = setTimeout(poll, Math.min(1500 * failures, 5000));
           return;
         }
         setReconnecting(false);
